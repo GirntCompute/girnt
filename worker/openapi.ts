@@ -1,0 +1,225 @@
+export function buildOpenApiSpec(baseUrl = "https://girnt.com") {
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "Girnt Computational Trading Infrastructure API",
+      version: "1.0.0",
+      description:
+        "Unified REST API for financial market telemetry, natural-language strategy synthesis, deterministic quantitative backtesting, parameter optimization, Monte Carlo simulation, and onchain USDG compute authorization on Robinhood Chain.",
+    },
+    servers: [
+      {
+        url: baseUrl,
+        description: "Girnt Production & Edge Runtime",
+      },
+    ],
+    components: {
+      securitySchemes: {
+        ApiKeyAuth: {
+          type: "apiKey",
+          in: "header",
+          name: "X-API-Key",
+          description: "Scoped agent API key prefixed with gk_live_",
+        },
+        BearerAuth: {
+          type: "http",
+          scheme: "bearer",
+          description: "Signed wallet session token or scoped agent API key",
+        },
+      },
+    },
+    paths: {
+      "/api/v1/markets": {
+        get: {
+          summary: "List market snapshot across Crypto, US Equities, ETFs, and Robinhood Stock Tokens",
+          tags: ["Markets"],
+          responses: { "200": { description: "Normalized market asset snapshot" } },
+        },
+      },
+      "/api/v1/markets/search": {
+        get: {
+          summary: "Search market instruments and 200+ Robinhood Stock Tokens",
+          tags: ["Markets"],
+          parameters: [
+            { name: "q", in: "query", schema: { type: "string" } },
+            {
+              name: "category",
+              in: "query",
+              schema: { type: "string", enum: ["all", "crypto", "equity", "etf", "stock_token"] },
+            },
+          ],
+          responses: { "200": { description: "Matching instruments" } },
+        },
+      },
+      "/api/v1/markets/{assetId}": {
+        get: {
+          summary: "Get detailed quote, Stock Token metadata, and corporate actions",
+          tags: ["Markets"],
+          parameters: [{ name: "assetId", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Asset details" } },
+        },
+      },
+      "/api/v1/markets/{assetId}/candles": {
+        get: {
+          summary: "Fetch normalized historical OHLCV candles",
+          tags: ["Markets"],
+          parameters: [
+            { name: "assetId", in: "path", required: true, schema: { type: "string" } },
+            {
+              name: "timeframe",
+              in: "query",
+              schema: { type: "string", enum: ["1m", "5m", "15m", "1h", "4h", "1d"] },
+            },
+            { name: "limit", in: "query", schema: { type: "integer", default: 240 } },
+          ],
+          responses: { "200": { description: "Chronological OHLCV candles and dataset metadata" } },
+        },
+      },
+      "/api/v1/strategies/generate": {
+        post: {
+          summary: "Synthesize a validated StrategyDefinition via Girnt Intelligence",
+          tags: ["Strategies"],
+          security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Validated strategy schema and rationale" } },
+        },
+      },
+      "/api/v1/strategies": {
+        get: {
+          summary: "List user saved strategies",
+          tags: ["Strategies"],
+          security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Saved strategy list" } },
+        },
+        post: {
+          summary: "Save a validated strategy definition and create version 1",
+          tags: ["Strategies"],
+          security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
+          responses: { "201": { description: "Created strategy and version hash" } },
+        },
+      },
+      "/api/v1/backtests": {
+        post: {
+          summary: "Execute a deterministic historical backtest",
+          tags: ["Research"],
+          security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Compute job and deterministic backtest metrics" } },
+        },
+      },
+      "/api/v1/optimizations": {
+        post: {
+          summary: "Execute bounded multi-parameter strategy optimization",
+          tags: ["Research"],
+          security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Ranked configurations, heatmaps, and OOS metrics" } },
+        },
+      },
+      "/api/v1/simulations": {
+        post: {
+          summary: "Execute seeded correlated Monte Carlo market simulation",
+          tags: ["Research"],
+          security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Percentile fan, VaR, Expected Shortfall, and stress tests" } },
+        },
+      },
+      "/api/v1/portfolio/analyze": {
+        post: {
+          summary: "Analyze hypothetical multi-asset portfolio risk and correlations",
+          tags: ["Research"],
+          security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Portfolio analytics, HHI concentration, and stress scenarios" } },
+        },
+      },
+      "/api/v1/compute/quote": {
+        post: {
+          summary: "Create an expiring USDG price quote bound to an exact workload hash",
+          tags: ["Compute"],
+          security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Expiring compute quote" } },
+        },
+      },
+      "/api/v1/compute/jobs": {
+        post: {
+          summary: "Submit an authorized computational job",
+          tags: ["Compute"],
+          security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
+          responses: { "201": { description: "Submitted compute job" } },
+        },
+      },
+      "/api/v1/jobs/{id}": {
+        get: {
+          summary: "Get compute job status and metadata",
+          tags: ["Compute"],
+          security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Job lifecycle state" } },
+        },
+      },
+      "/api/v1/jobs/{id}/result": {
+        get: {
+          summary: "Retrieve persisted quantitative compute result",
+          tags: ["Compute"],
+          security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Computed metrics and payload" } },
+        },
+      },
+      "/api/v1/jobs/{id}/cancel": {
+        post: {
+          summary: "Cancel a queued or running compute job",
+          tags: ["Compute"],
+          security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Cancelled job record" } },
+        },
+      },
+      "/api/v1/payments/verify": {
+        post: {
+          summary: "Verify onchain Robinhood Chain USDG transaction for a compute quote",
+          tags: ["Payments"],
+          security: [{ BearerAuth: [] }],
+          responses: { "200": { description: "Verified payment receipt" } },
+        },
+      },
+      "/api/v1/payments/{id}": {
+        get: {
+          summary: "Retrieve verified payment receipt",
+          tags: ["Payments"],
+          security: [{ BearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Payment record" } },
+        },
+      },
+      "/api/v1/agents": {
+        get: {
+          summary: "List registered external agent profiles",
+          tags: ["Agents"],
+          security: [{ BearerAuth: [] }],
+          responses: { "200": { description: "Agent profiles" } },
+        },
+        post: {
+          summary: "Create an external agent profile",
+          tags: ["Agents"],
+          security: [{ BearerAuth: [] }],
+          responses: { "201": { description: "Created agent profile" } },
+        },
+      },
+      "/api/v1/api-keys": {
+        post: {
+          summary: "Issue a scoped, budget-capped agent API key (plaintext shown once)",
+          tags: ["Agents"],
+          security: [{ BearerAuth: [] }],
+          responses: { "201": { description: "Issued API key" } },
+        },
+      },
+      "/api/v1/api-keys/{id}": {
+        delete: {
+          summary: "Revoke an agent API key",
+          tags: ["Agents"],
+          security: [{ BearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Revocation confirmation" } },
+        },
+      },
+    },
+  };
+}
