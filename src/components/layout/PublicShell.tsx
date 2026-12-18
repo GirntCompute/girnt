@@ -6,6 +6,7 @@ import { trackProductEvent } from "@/lib/api";
 
 const NAV_ITEMS = [
   { label: "Markets", to: "/markets" },
+  { label: "Marketplace", to: "/marketplace" },
   { label: "Strategy Lab", to: "/app/lab" },
   { label: "Compute", to: "/compute" },
   { label: "Agents", to: "/agents" },
@@ -134,8 +135,8 @@ function FooterColumn({ title, children }: { title: string; children: React.Reac
 const footerLink = "hover:text-[#2449F5] transition-colors";
 
 export function PublicFooter() {
-  const socialX = import.meta.env.VITE_SOCIAL_X_URL?.trim() || "https://x.com/GrintAI";
-  const socialGithub = import.meta.env.VITE_SOCIAL_GITHUB_URL?.trim() || "https://github.com/GirntCompute/girnt";
+  const socialX = "https://x.com/GirntAI";
+  const socialGithub = "https://github.com/GirntCompute/girnt";
 
   return (
     <footer className="relative bg-[#F4F8FF] text-[#10172B] border-t border-[#E7EBF3] overflow-hidden">
@@ -155,6 +156,7 @@ export function PublicFooter() {
             <FooterColumn title="Product">
               <li><Link to="/app" className={footerLink}>Product</Link></li>
               <li><Link to="/markets" className={footerLink}>Markets</Link></li>
+              <li><Link to="/marketplace" className={footerLink}>Strategy Marketplace</Link></li>
               <li><Link to="/compute" className={footerLink}>Compute</Link></li>
               <li><Link to="/agents" className={footerLink}>Agents</Link></li>
               <li><Link to="/token" className={footerLink}>Token ($GRNT)</Link></li>

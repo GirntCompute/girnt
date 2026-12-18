@@ -3,9 +3,9 @@ export function buildOpenApiSpec(baseUrl = "https://girnt.com") {
     openapi: "3.1.0",
     info: {
       title: "Girnt Computational Trading Infrastructure API",
-      version: "1.0.0",
+      version: "1.1.0",
       description:
-        "Unified REST API for financial market telemetry, natural-language strategy synthesis, deterministic quantitative backtesting, parameter optimization, Monte Carlo simulation, onchain $GRNT holder tier verification, and USDG compute authorization on Robinhood Chain (Chain ID 4663).",
+        "Unified REST API for financial market telemetry, Strategy Marketplace verified templates, natural-language strategy synthesis, deterministic quantitative backtesting, parameter optimization, Monte Carlo simulation, onchain $GRNT holder tier verification, and USDG compute authorization on Robinhood Chain (Chain ID 4663).",
       contact: {
         name: "Girnt",
         url: "https://girnt.com",
@@ -85,6 +85,61 @@ export function buildOpenApiSpec(baseUrl = "https://girnt.com") {
             { name: "limit", in: "query", schema: { type: "integer", default: 240 } },
           ],
           responses: { "200": { description: "Chronological OHLCV candles and dataset metadata" } },
+        },
+      },
+      "/api/v1/marketplace/strategies": {
+        get: {
+          summary: "List verified Strategy Marketplace templates and community listings across market regimes and Robinhood Stock Tokens",
+          tags: ["Marketplace"],
+          parameters: [
+            {
+              name: "regime",
+              in: "query",
+              schema: {
+                type: "string",
+                enum: [
+                  "all",
+                  "stock_token_alpha",
+                  "momentum",
+                  "volatility_breakout",
+                  "mean_reversion",
+                  "macro_rotation",
+                ],
+              },
+            },
+            {
+              name: "assetClass",
+              in: "query",
+              schema: { type: "string", enum: ["all", "stock_token", "crypto", "etf"] },
+            },
+            { name: "symbol", in: "query", schema: { type: "string" } },
+            { name: "search", in: "query", schema: { type: "string" } },
+          ],
+          responses: { "200": { description: "Verified marketplace templates and OOS benchmark metrics" } },
+        },
+      },
+      "/api/v1/marketplace/strategies/{slug}": {
+        get: {
+          summary: "Inspect a Strategy Marketplace template, rule schema, and full causal backtest report",
+          tags: ["Marketplace"],
+          parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Marketplace strategy details and backtest tearsheet" } },
+        },
+      },
+      "/api/v1/marketplace/strategies/{slug}/backtest": {
+        post: {
+          summary: "Run an instant causal backtest of a Marketplace template on any Robinhood Stock Token, ETF, or Crypto pair",
+          tags: ["Marketplace"],
+          parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Deterministic next-open backtest metrics and OOS split" } },
+        },
+      },
+      "/api/v1/marketplace/publish": {
+        post: {
+          summary: "Publish a verified StrategyDefinition to the public Marketplace (requires Researcher 250K+ $GRNT tier)",
+          tags: ["Marketplace"],
+          security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
+          responses: { "201": { description: "Published community marketplace strategy with verified OOS metrics" } },
         },
       },
       "/api/v1/strategies/generate": {
@@ -252,7 +307,7 @@ export function buildOpenApiSpec(baseUrl = "https://girnt.com") {
       },
       "/api/v1/mcp": {
         post: {
-          summary: "Model Context Protocol (JSON-RPC 2.0) 12-tool quantitative endpoint",
+          summary: "Model Context Protocol (JSON-RPC 2.0) 15-tool quantitative endpoint",
           tags: ["Agents"],
           responses: { "200": { description: "JSON-RPC 2.0 MCP response" } },
         },

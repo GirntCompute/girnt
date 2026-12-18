@@ -1,5 +1,10 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { StrategyDefinition } from "@girnt/strategy-schema";
+import type {
+  MarketplaceAssetClass,
+  MarketplaceRegime,
+  StrategyDefinition,
+} from "@girnt/strategy-schema";
+
 import {
   DEFAULT_PRICING_TIERS,
   type AgentProfileRecord,
@@ -68,6 +73,42 @@ export interface AdminAuditRecord {
   nextValue: unknown;
   createdAt: string;
 }
+
+export interface MarketplaceVerifiedMetricsSnapshot {
+  symbol: string;
+  timeframe: string;
+  barCount: number;
+  datasetHash: string;
+  totalReturnPct: number;
+  annualizedReturnPct: number | null;
+  outOfSampleReturnPct: number | null;
+  sharpeRatio: number | null;
+  sortinoRatio: number | null;
+  maxDrawdownPct: number;
+  winRatePct: number | null;
+  profitFactor: number | null;
+  tradeCount: number;
+  sparkline: number[];
+  evaluatedAt: string;
+}
+
+export interface CommunityMarketplaceListingRecord {
+  slug: string;
+  userId: string;
+  authorAddress: string;
+  authorName: string;
+  authorTier: "Researcher" | "Strategist" | "Autonomous Desk";
+  regime: MarketplaceRegime;
+  assetClass: MarketplaceAssetClass;
+  primarySymbol: string;
+  compatibleSymbols: string[];
+  tags: string[];
+  definition: StrategyDefinition;
+  definitionHash: string;
+  verifiedMetrics: MarketplaceVerifiedMetricsSnapshot;
+  publishedAt: string;
+}
+
 
 export interface ComputeExplorerSummary {
   completedJobs: number;
@@ -294,7 +335,14 @@ export interface Repository {
   /* Per-wallet daily run counter for $GRNT holder tiers */
   getWalletDailyRuns(walletAddress: string, utcDate: string): Promise<number>;
   incrementWalletDailyRuns(walletAddress: string, utcDate: string): Promise<number>;
+
+  /* Public Strategy Marketplace community listings */
+  listCommunityMarketplaceListings(): Promise<CommunityMarketplaceListingRecord[]>;
+  saveCommunityMarketplaceListing(
+    record: CommunityMarketplaceListingRecord
+  ): Promise<CommunityMarketplaceListingRecord>;
 }
+
 
 export class MemoryRepository implements Repository {
   readonly mode: "supabase" | "memory" = "memory";
@@ -1145,7 +1193,27 @@ export class MemoryRepository implements Repository {
     this.config.set(key, { count: next, updatedAt: new Date().toISOString() });
     return next;
   }
+
+  async listCommunityMarketplaceListings(): Promise<CommunityMarketplaceListingRecord[]> {
+    const items: CommunityMarketplaceListingRecord[] = [];
+    for (const [key, val] of this.config.entries()) {
+      if (key.startsWith("marketplace_listing:") && val && typeof val === "object") {
+        items.push(val as CommunityMarketplaceListingRecord);
+      }
+    }
+    return items.sort(
+      (a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt)
+    );
+  }
+
+  async saveCommunityMarketplaceListing(
+    record: CommunityMarketplaceListingRecord
+  ): Promise<CommunityMarketplaceListingRecord> {
+    this.config.set(`marketplace_listing:${record.slug}`, record);
+    return record;
+  }
 }
+
 
 /**
  * Production Supabase PostgreSQL repository backed by service-role server client.
@@ -1466,7 +1534,44 @@ export class SupabaseRepository extends MemoryRepository {
     );
     return next;
   }
+
+  override async listCommunityMarketplaceListings(): Promise<CommunityMarketplaceListingRecord[]> {
+    const { data, error } = await this.client
+      .from("platform_config")
+      .select("value")
+      .like("key", "marketplace_listing:%")
+      .order("updated_at", { ascending: false })
+      .limit(100);
+
+    if (error || !data) return [];
+    const items: CommunityMarketplaceListingRecord[] = [];
+    for (const row of data) {
+      if (row.value && typeof row.value === "object") {
+        items.push(row.value as CommunityMarketplaceListingRecord);
+      }
+    }
+    return items;
+  }
+
+  override async saveCommunityMarketplaceListing(
+    record: CommunityMarketplaceListingRecord
+  ): Promise<CommunityMarketplaceListingRecord> {
+    const nowIso = new Date().toISOString();
+    const { error } = await this.client.from("platform_config").upsert(
+      {
+        key: `marketplace_listing:${record.slug}`,
+        value: record,
+        updated_at: nowIso,
+      },
+      { onConflict: "key" }
+    );
+    if (error) {
+      throw new Error(`Supabase marketplace listing save failed: ${error.message}`);
+    }
+    return record;
+  }
 }
+
 
 let sharedMemoryRepo: MemoryRepository | null = null;
 

@@ -184,4 +184,38 @@ export class GirntClient {
       method: "POST",
     });
   }
+
+  listMarketplaceStrategies(params?: {
+    regime?: string;
+    assetClass?: string;
+    symbol?: string;
+    search?: string;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.regime) qs.set("regime", params.regime);
+    if (params?.assetClass) qs.set("assetClass", params.assetClass);
+    if (params?.symbol) qs.set("symbol", params.symbol);
+    if (params?.search) qs.set("search", params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request(`/api/v1/marketplace/strategies${suffix}`);
+  }
+
+  runMarketplaceBacktest(
+    slug: string,
+    input?: { symbol?: string; timeframe?: string; limit?: number }
+  ) {
+    return this.request(
+      `/api/v1/marketplace/strategies/${encodeURIComponent(slug)}/backtest`,
+      {
+        method: "POST",
+        body: JSON.stringify(input ?? {}),
+      }
+    );
+  }
+
+  getHolderTier(address?: string) {
+    const qs = address ? `?address=${encodeURIComponent(address)}` : "";
+    return this.request(`/api/v1/token/tier${qs}`);
+  }
 }
+

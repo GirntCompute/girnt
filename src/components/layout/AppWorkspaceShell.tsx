@@ -47,6 +47,7 @@ const SIDEBAR_SECTIONS: NavSection[] = [
     items: [
       { label: "Overview", to: "/app", icon: LayoutDashboard },
       { label: "Markets", to: "/markets", icon: BarChart3 },
+      { label: "Marketplace", to: "/marketplace", icon: Gauge },
       { label: "Strategy Lab", to: "/app/lab", icon: FlaskConical },
       { label: "My Strategies", to: "/app/strategies", icon: FolderKanban },
     ],

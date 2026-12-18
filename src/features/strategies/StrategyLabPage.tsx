@@ -38,9 +38,13 @@ const SUPPORTED_ASSETS = [
   "XRP/USD",
   "DOGE/USD",
   "NVDA",
+  "HOOD",
+  "TSLA",
   "AMD",
+  "COIN",
   "AAPL",
   "MSFT",
+  "META",
   "SPY",
   "QQQ",
 ];
@@ -100,6 +104,40 @@ export function StrategyLabPage({
       .then(setStrategyHash)
       .catch(() => setStrategyHash("invalid_schema"));
   }, [activeStrategy]);
+
+  /* Hydrate instant causal backtest preview when forked from Strategy Marketplace */
+  const templateSlug = searchParams.get("template");
+  useEffect(() => {
+    if (!templateSlug) return;
+    let cancelled = false;
+    setStatusMessage(`Loaded Marketplace template (${activeStrategy.name}). Running causal verification...`);
+    apiFetch<{ backtest: BacktestResult }>(
+      `/api/v1/marketplace/strategies/${encodeURIComponent(templateSlug)}/backtest`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          symbol: primarySymbol,
+          timeframe: activeStrategy.timeframe,
+          limit: barLimit,
+        }),
+      }
+    )
+      .then((res) => {
+        if (cancelled) return;
+        setBacktestResult(res.backtest);
+        setStatusMessage(
+          `Forked Marketplace template (${activeStrategy.name}) on ${primarySymbol}. Edit rules or run Optimizer anytime.`
+        );
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setStatusMessage(`Loaded Marketplace template (${activeStrategy.name}).`);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [templateSlug]);
 
   const candlesQuery = useQuery({
     queryKey: ["lab-candles", primarySymbol, activeStrategy.timeframe, barLimit],

@@ -2,6 +2,8 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { z } from "zod";
 import {
+  MarketplaceAssetClassSchema,
+  MarketplaceRegimeSchema,
   StrategyDefinitionSchema,
   TimeframeSchema,
   computeStrategyDefinitionHash,
@@ -37,6 +39,11 @@ import {
   getWalletHolderStatus,
   resolveOwnerWalletAddress,
 } from "./services/holder-tiers";
+import {
+  listMarketplaceStrategies,
+  publishCommunityMarketplaceStrategy,
+  runInstantMarketplaceBacktest,
+} from "./services/marketplace";
 import { getRepository } from "./services/repository";
 import {
   ROBINHOOD_MAINNET,
@@ -100,6 +107,9 @@ function mapDomainError(c: Context<AppEnv>, err: unknown) {
   }
   const msg = err instanceof Error ? err.message : "Unexpected server error";
   if (msg.startsWith("AUTHENTICATION_REQUIRED:")) return errJson(c, 401, "UNAUTHORIZED", msg);
+  if (msg.startsWith("INSUFFICIENT_HOLDER_TIER:")) {
+    return errJson(c, 403, "INSUFFICIENT_HOLDER_TIER", msg);
+  }
   if (msg.startsWith("INSUFFICIENT_SCOPE:") || msg.startsWith("UNAUTHORIZED_")) {
     return errJson(c, 403, "FORBIDDEN", msg);
   }
@@ -209,7 +219,7 @@ export function createWorkerApp() {
 
     return okJson(c, {
       service: "Girnt Computational Trading Infrastructure",
-      version: "0.1.0",
+      version: "1.1.0",
       storageMode: repo.mode,
       marketStatus,
       providersHealth,
@@ -796,6 +806,162 @@ export function createWorkerApp() {
       return errJson(c, 403, "FORBIDDEN", "Private strategies are accessible only to their owner.");
     }
     return okJson(c, found);
+  });
+
+  /* ---------------------------------------------------------------------- *
+   * STRATEGY MARKETPLACE (v1.1.0)
+   * ---------------------------------------------------------------------- */
+  app.get("/api/v1/marketplace/strategies", async (c) => {
+    try {
+      const repo = getRepository(c.env);
+      const data = await listMarketplaceStrategies({
+        env: c.env,
+        repo,
+        regime: c.req.query("regime"),
+        assetClass: c.req.query("assetClass"),
+        symbol: c.req.query("symbol"),
+        source: c.req.query("source"),
+        search: c.req.query("search"),
+      });
+      return okJson(c, data);
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
+  app.get("/api/v1/marketplace/strategies/:slug", async (c) => {
+    try {
+      const repo = getRepository(c.env);
+      const slug = c.req.param("slug");
+      const { strategies } = await listMarketplaceStrategies({ env: c.env, repo });
+      const item = strategies.find((s) => s.slug === slug);
+      if (!item) {
+        return errJson(c, 404, "STRATEGY_NOT_FOUND", `Marketplace strategy '${slug}' not found.`);
+      }
+      const evaluation = await runInstantMarketplaceBacktest({
+        env: c.env,
+        repo,
+        slug,
+        symbol: c.req.query("symbol") || item.primarySymbol,
+      });
+      return okJson(c, {
+        item,
+        evaluation,
+      });
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
+  app.post("/api/v1/marketplace/strategies/:slug/backtest", async (c) => {
+    try {
+      const repo = getRepository(c.env);
+      const auth = c.get("auth");
+      const slug = c.req.param("slug");
+      const schema = z.object({
+        symbol: z.string().min(1).max(24).optional(),
+        timeframe: TimeframeSchema.optional(),
+        limit: z.number().int().min(45).max(1000).default(250),
+        candles: z.array(z.any()).optional(),
+      });
+      const body = schema.parse(await c.req.json().catch(() => ({})));
+
+      /* Standard 250-bar Marketplace exploration is open; extended >250-bar runs enforce holder tier */
+      if (body.limit > 250) {
+        if (!auth) {
+          return errJson(
+            c,
+            403,
+            "TIER_UPGRADE_REQUIRED",
+            "Connect a Robinhood Chain wallet to run Marketplace backtests above 250 historical bars."
+          );
+        }
+        const tierCheck = await checkWorkloadTierAllowance({
+          auth,
+          isGuestTrial: false,
+          env: c.env,
+          repo,
+          bars: body.limit,
+        });
+        if (!tierCheck.allowed) {
+          return errJson(c, 403, tierCheck.code, tierCheck.message);
+        }
+      }
+
+      const result = await runInstantMarketplaceBacktest({
+        env: c.env,
+        repo,
+        slug,
+        symbol: body.symbol,
+        timeframe: body.timeframe,
+        limit: body.limit,
+        candles: body.candles,
+      });
+
+      await repo.recordProductEvent({
+        userId: auth?.userId ?? null,
+        eventName: "marketplace_instant_backtest",
+        properties: {
+          slug,
+          symbol: result.symbol,
+          timeframe: result.strategy.timeframe,
+          bars: result.backtest.equityCurve.length,
+        },
+      });
+
+      return okJson(c, result);
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
+  app.post("/api/v1/marketplace/publish", async (c) => {
+    const auth = c.get("auth");
+    if (!auth) {
+      return errJson(
+        c,
+        401,
+        "UNAUTHORIZED",
+        "Sign in with a Robinhood Chain wallet holding 250,000+ $GRNT (Researcher tier) to publish strategies."
+      );
+    }
+    if (auth.authMethod === "api_key" && !hasRequiredScope(auth, "research:run")) {
+      return errJson(c, 403, "FORBIDDEN", "Requires research:run scope.");
+    }
+
+    try {
+      const repo = getRepository(c.env);
+      const schema = z.object({
+        definition: StrategyDefinitionSchema,
+        regime: MarketplaceRegimeSchema.default("stock_token_alpha"),
+        assetClass: MarketplaceAssetClassSchema.default("stock_token"),
+        compatibleSymbols: z.array(z.string().min(1).max(24)).max(8).optional(),
+        tags: z.array(z.string().min(1).max(32)).max(5).optional(),
+        candles: z.array(z.any()).optional(),
+      });
+      const body = schema.parse(await c.req.json());
+      const listing = await publishCommunityMarketplaceStrategy({
+        env: c.env,
+        repo,
+        auth,
+        definition: body.definition,
+        regime: body.regime,
+        assetClass: body.assetClass,
+        compatibleSymbols: body.compatibleSymbols,
+        tags: body.tags,
+        candles: body.candles,
+      });
+
+      await repo.recordProductEvent({
+        userId: auth.userId,
+        eventName: "marketplace_strategy_published",
+        properties: { slug: listing.slug, authorTier: listing.authorTier },
+      });
+
+      return okJson(c, { listing }, 201);
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
   });
 
   /* Backtests */
@@ -1538,7 +1704,7 @@ export function createWorkerApp() {
           result: {
             protocolVersion: "2024-11-05",
             capabilities: { tools: {} },
-            serverInfo: { name: "girnt-mcp-compute", version: "0.1.0" },
+            serverInfo: { name: "girnt-mcp-compute", version: "1.1.0" },
           },
         });
       }

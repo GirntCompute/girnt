@@ -126,6 +126,16 @@ export default {
         if (tkRes.status === 200) return tkRes;
       }
 
+      if (
+        (request.method === "GET" || request.method === "HEAD") &&
+        (pathname === "/marketplace" || pathname === "/marketplace/")
+      ) {
+        const mpRes = await env.ASSETS.fetch(
+          new Request(new URL("/marketplace.html", request.url), request)
+        );
+        if (mpRes.status === 200) return mpRes;
+      }
+
       const assetRes = await env.ASSETS.fetch(request);
       if (assetRes.status !== 404) {
         return assetRes;

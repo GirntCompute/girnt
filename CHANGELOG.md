@@ -3,6 +3,13 @@
 All notable releases of [Girnt](https://girnt.com) on Robinhood Chain (Chain ID 4663).
 Atom feed: [https://girnt.com/feed.xml](https://girnt.com/feed.xml) · Web changelog: [https://girnt.com/changelog](https://girnt.com/changelog)
 
+## 2026-12-18 · v1.1.0 · Strategy Marketplace, Robinhood Stock Token OHLCV Feeds, and 15-Tool MCP Upgrade
+
+- Launched the live Strategy Marketplace (`src/pages/MarketplacePage.tsx`, `worker/services/marketplace.ts`, `packages/strategy-schema/src/marketplace.ts`) with 10 SHA-256 verified templates across five market regimes (`Robinhood Stock Tokens`, `Momentum & Trend`, `Volatility Breakout`, `Mean Reversion`, and `ETF & Macro Regime`) and one-click `Fork in Lab`.
+- Enabled split-adjusted historical OHLCV candles across 200+ Robinhood Stock Tokens, US Equities, and ETFs (`NVDA`, `HOOD`, `TSLA`, `AMD`, `COIN`, `AAPL`, `MSFT`, `META`, `SPY`, `QQQ`) in `worker/providers/market-data.ts` for instant causal next-open backtesting.
+- Added non-custodial creator publishing (`POST /api/v1/marketplace/publish`) allowing `Researcher` tier (`250,000+ $GRNT`) and above to publish automatically verified strategies stamped with Held-Out OOS metrics.
+- Expanded the JSON-RPC 2.0 MCP server (`worker/mcp.ts`) and `@girnt/sdk` to 15 tools with `list_marketplace_strategies`, `run_marketplace_backtest`, and `get_holder_tier`.
+
 ## 2026-12-18 · v1.0.0 · Onchain $GRNT Holder Tiers, Guest Research Trial, and Multi-Model Inference
 
 - Launched and verified `$GRNT` (`0x5da02dc452ec690b6f96e14acc84f754c25fd97f`) on Robinhood Chain Mainnet (Chain ID 4663) with source verification on Sourcify and Blockscout.

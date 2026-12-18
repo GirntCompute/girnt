@@ -350,6 +350,125 @@ async function fetchDexOnchainTokenPrice(contractAddress: string | null): Promis
   }
 }
 
+async function fetchPublicEquityCandles(params: {
+  symbol: string;
+  timeframe: Timeframe;
+  limit: number;
+}): Promise<NormalizedCandle[]> {
+  const intervalMap: Record<Timeframe, { interval: string; range: string; groupSize: number }> = {
+    "1d": { interval: "1d", range: params.limit > 480 ? "5y" : "2y", groupSize: 1 },
+    "4h": { interval: "1h", range: "730d", groupSize: 4 },
+    "1h": { interval: "1h", range: "730d", groupSize: 1 },
+    "15m": { interval: "15m", range: "60d", groupSize: 1 },
+    "5m": { interval: "5m", range: "60d", groupSize: 1 },
+    "1m": { interval: "1m", range: "7d", groupSize: 1 },
+  };
+  const cfg = intervalMap[params.timeframe];
+  const hosts = [
+    "https://query1.finance.yahoo.com",
+    "https://query2.finance.yahoo.com",
+  ];
+
+  for (const host of hosts) {
+    try {
+      const url = `${host}/v8/finance/chart/${encodeURIComponent(
+        params.symbol
+      )}?interval=${cfg.interval}&range=${cfg.range}&includePrePost=false`;
+      const res = await fetch(url, {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "Mozilla/5.0 (compatible; GirntMarketData/1.1)",
+        },
+        signal: AbortSignal.timeout(7_000),
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        chart?: {
+          result?: Array<{
+            timestamp?: number[];
+            indicators?: {
+              quote?: Array<{
+                open?: Array<number | null>;
+                high?: Array<number | null>;
+                low?: Array<number | null>;
+                close?: Array<number | null>;
+                volume?: Array<number | null>;
+              }>;
+            };
+          }>;
+        };
+      };
+      const first = json.chart?.result?.[0];
+      const ts = first?.timestamp ?? [];
+      const q = first?.indicators?.quote?.[0];
+      if (!q || ts.length === 0) continue;
+
+      const rawBars: NormalizedCandle[] = [];
+      for (let i = 0; i < ts.length; i++) {
+        const unixSeconds = ts[i]!;
+        const o = q.open?.[i] ?? null;
+        const h = q.high?.[i] ?? null;
+        const l = q.low?.[i] ?? null;
+        const c = q.close?.[i] ?? null;
+        const v = q.volume?.[i] ?? 0;
+        if (
+          Number.isFinite(unixSeconds) &&
+          o !== null &&
+          h !== null &&
+          l !== null &&
+          c !== null &&
+          o > 0 &&
+          c > 0 &&
+          h >= l
+        ) {
+          if (rawBars.length === 0 || rawBars[rawBars.length - 1]!.unixSeconds < unixSeconds) {
+            rawBars.push({
+              timestamp: new Date(unixSeconds * 1000).toISOString(),
+              unixSeconds,
+              open: Math.round(o * 10_000) / 10_000,
+              high: Math.round(h * 10_000) / 10_000,
+              low: Math.round(l * 10_000) / 10_000,
+              close: Math.round(c * 10_000) / 10_000,
+              volume: Math.max(0, Math.round(v ?? 0)),
+            });
+          }
+        }
+      }
+
+      if (rawBars.length < 10) continue;
+
+      if (cfg.groupSize === 1) {
+        return rawBars.slice(-params.limit);
+      }
+
+      const aggregated: NormalizedCandle[] = [];
+      for (let i = 0; i < rawBars.length; i += cfg.groupSize) {
+        const chunk = rawBars.slice(i, i + cfg.groupSize);
+        if (chunk.length === 0) continue;
+        aggregated.push({
+          timestamp: chunk[0]!.timestamp,
+          unixSeconds: chunk[0]!.unixSeconds,
+          open: chunk[0]!.open,
+          high: Math.max(...chunk.map((b) => b.high)),
+          low: Math.min(...chunk.map((b) => b.low)),
+          close: chunk[chunk.length - 1]!.close,
+          volume: chunk.reduce((s, b) => s + b.volume, 0),
+        });
+      }
+      if (aggregated.length >= 10) {
+        return aggregated.slice(-params.limit);
+      }
+    } catch {
+      /* try next host */
+    }
+  }
+
+  throw new ProviderConfigurationError(
+    "MARKET_DATA_UNAVAILABLE",
+    `Unable to retrieve historical OHLCV bars for ${params.symbol}.`
+  );
+}
+
 export class UnifiedMarketDataProvider implements MarketDataProvider {
   constructor(private readonly env: WorkerEnv) {}
 
@@ -511,7 +630,7 @@ export class UnifiedMarketDataProvider implements MarketDataProvider {
       updatedAt: quote?.generatedAt ?? null,
       marketStatus: quote?.isTradingHalt ? "halted" : getUsMarketSessionNow(),
       delayed: !this.hasAlpacaCredentials(),
-      historicalAvailable: this.hasAlpacaCredentials(),
+      historicalAvailable: true,
       stockTokenMeta: params.rhjAsset
         ? {
             contractAddress,
@@ -639,7 +758,7 @@ export class UnifiedMarketDataProvider implements MarketDataProvider {
             updatedAt: null,
             marketStatus: getUsMarketSessionNow(),
             delayed: false,
-            historicalAvailable: this.hasAlpacaCredentials(),
+            historicalAvailable: true,
             stockTokenMeta: {
               contractAddress: rhDeployment?.contractAddress ?? null,
               chainId: 4663,
@@ -853,12 +972,33 @@ export class UnifiedMarketDataProvider implements MarketDataProvider {
       return setCached(cacheKey, result, 45_000);
     }
 
-    /* 2. US Equities & ETFs via Alpaca v2/stocks/bars (requires ALPACA_API_KEY + ALPACA_SECRET_KEY) */
+    /* 2. US Equities, ETFs & Robinhood Stock Tokens: Alpaca v2 when configured, else public split-adjusted feed */
+    const eqCat = CORE_EQUITY_CATALOG.find((e) => e.symbol === symbol);
+    const assetType: "crypto" | "equity" | "etf" | "stock_token" = explicitStockToken
+      ? "stock_token"
+      : (eqCat?.assetType as "crypto" | "equity" | "etf" | "stock_token" | undefined) ?? "equity";
+
     if (!this.hasAlpacaCredentials()) {
-      throw new ProviderConfigurationError(
-        "ALPACA_CREDENTIALS_REQUIRED",
-        `Historical OHLCV candles for ${symbol} require ALPACA_API_KEY and ALPACA_SECRET_KEY in server configuration. Live reference quotes for ${symbol} and full historical candles for Cryptocurrency pairs (BTC/USD, ETH/USD, SOL/USD, XRP/USD, DOGE/USD) are active.`
-      );
+      const publicBars = await fetchPublicEquityCandles({
+        symbol,
+        timeframe: params.timeframe,
+        limit,
+      });
+      const result = {
+        candles: publicBars,
+        meta: {
+          symbol,
+          provider: "Split-Adjusted Public Market Feed",
+          exchange: explicitStockToken ? "Robinhood Chain (4663)" : eqCat?.exchange ?? "US Equities",
+          currency: "USD",
+          timeframe: params.timeframe,
+          adjustmentMode: "split" as const,
+          assetType,
+          fetchedAt: new Date().toISOString(),
+          delayed: false,
+        },
+      };
+      return setCached(cacheKey, result, 90_000);
     }
 
     const feed = this.env.ALPACA_DATA_FEED || "iex";
@@ -915,10 +1055,6 @@ export class UnifiedMarketDataProvider implements MarketDataProvider {
     }
 
     candles.sort((a, b) => a.unixSeconds - b.unixSeconds);
-    const eqCat = CORE_EQUITY_CATALOG.find((e) => e.symbol === symbol);
-    const assetType: "crypto" | "equity" | "etf" | "stock_token" = explicitStockToken
-      ? "stock_token"
-      : (eqCat?.assetType as "crypto" | "equity" | "etf" | "stock_token" | undefined) ?? "equity";
 
     const result = {
       candles: candles.slice(-limit),

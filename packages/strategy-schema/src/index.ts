@@ -342,3 +342,6 @@ export function createStarterStrategy(asset = "BTC/USD"): StrategyDefinition {
     },
   };
 }
+
+export * from "./marketplace";
+

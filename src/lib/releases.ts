@@ -11,6 +11,22 @@ export interface GirntReleaseEntry {
 
 export const GIRNT_RELEASES: GirntReleaseEntry[] = [
   {
+    version: "1.1.0",
+    tag: "v1.1.0",
+    date: "2026-12-18",
+    publishedIso: "2026-12-18T17:45:00Z",
+    title: "Strategy Marketplace, Robinhood Stock Token OHLCV Feeds, and 15-Tool MCP Upgrade",
+    summary:
+      "Production v1.1.0 release replacing the planned /marketplace route with a live Strategy Marketplace featuring 10 schema-locked regime templates, split-adjusted historical OHLCV bars across 200+ Robinhood Stock Tokens, instant one-click causal backtesting, and $GRNT Researcher-tier community strategy publishing.",
+    highlights: [
+      "Launched the live Strategy Marketplace (/marketplace) with 10 SHA-256 verified templates across five market regimes (Robinhood Stock Tokens, Momentum & Trend, Volatility Breakout, Mean Reversion, and ETF & Macro Regime) with one-click Fork in Strategy Lab.",
+      "Enabled split-adjusted historical OHLCV candles across 200+ Robinhood Stock Tokens, US Equities, and ETFs (NVDA, HOOD, TSLA, AMD, COIN, AAPL, MSFT, META, SPY, QQQ) for instant causal next-open backtests.",
+      "Added non-custodial creator publishing (POST /api/v1/marketplace/publish) allowing Researcher tier (250,000+ $GRNT) and above to publish automatically verified strategies stamped with Held-Out OOS metrics.",
+      "Expanded the JSON-RPC 2.0 MCP server (/api/v1/mcp) and @girnt/sdk to 15 tools with list_marketplace_strategies, run_marketplace_backtest, and get_holder_tier.",
+    ],
+    githubUrl: "https://github.com/GirntCompute/girnt/releases/tag/v1.1.0",
+  },
+  {
     version: "1.0.0",
     tag: "v1.0.0",
     date: "2026-12-18",

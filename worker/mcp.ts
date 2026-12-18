@@ -3,6 +3,11 @@ import { ComputeOrchestrator } from "./compute/orchestrator";
 import { UnifiedMarketDataProvider } from "./providers/market-data";
 import { OpenAIResponsesIntelligenceProvider } from "./providers/openai";
 import { hasRequiredScope } from "./services/auth";
+import { getWalletHolderStatus, resolveOwnerWalletAddress } from "./services/holder-tiers";
+import {
+  listMarketplaceStrategies,
+  runInstantMarketplaceBacktest,
+} from "./services/marketplace";
 import type { Repository } from "./services/repository";
 import type { AuthenticatedContext, ComputeOperation, WorkerEnv } from "./types";
 
@@ -160,6 +165,62 @@ export const MCP_AGENT_TOOLS = [
       required: ["jobId"],
     },
   },
+  {
+    name: "list_marketplace_strategies",
+    description:
+      "Browse verified Strategy Marketplace templates and community listings filtered by market regime, asset class, or Robinhood Stock Token symbol.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        regime: {
+          type: "string",
+          enum: [
+            "all",
+            "stock_token_alpha",
+            "momentum",
+            "volatility_breakout",
+            "mean_reversion",
+            "macro_rotation",
+          ],
+        },
+        assetClass: {
+          type: "string",
+          enum: ["all", "stock_token", "crypto", "etf"],
+        },
+        symbol: { type: "string" },
+        search: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "run_marketplace_backtest",
+    description:
+      "Run an instant causal next-open backtest on a Marketplace strategy template across any Robinhood Stock Token, ETF, or Crypto pair.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        slug: { type: "string" },
+        symbol: { type: "string" },
+        timeframe: { type: "string", enum: ["1m", "5m", "15m", "1h", "4h", "1d"] },
+        limit: { type: "integer", default: 250 },
+      },
+      required: ["slug"],
+    },
+  },
+  {
+    name: "get_holder_tier",
+    description:
+      "Inspect live onchain $GRNT balance on Robinhood Chain (Chain ID 4663), active holder tier, and daily compute quotas.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        address: {
+          type: "string",
+          description: "Optional wallet address (0x...). Defaults to authenticated wallet.",
+        },
+      },
+    },
+  },
 ];
 
 export async function executeAgentToolCall(params: {
@@ -183,6 +244,43 @@ export async function executeAgentToolCall(params: {
 
   if (toolName === "get_asset_details") {
     return market.getAssetDetails(String(args.assetId ?? "BTC/USD"));
+  }
+
+  if (toolName === "list_marketplace_strategies") {
+    return listMarketplaceStrategies({
+      env,
+      repo,
+      regime: typeof args.regime === "string" ? args.regime : undefined,
+      assetClass: typeof args.assetClass === "string" ? args.assetClass : undefined,
+      symbol: typeof args.symbol === "string" ? args.symbol : undefined,
+      search: typeof args.search === "string" ? args.search : undefined,
+    });
+  }
+
+  if (toolName === "run_marketplace_backtest") {
+    return runInstantMarketplaceBacktest({
+      env,
+      repo,
+      slug: String(args.slug ?? ""),
+      symbol: typeof args.symbol === "string" ? args.symbol : undefined,
+      timeframe: (args.timeframe as Timeframe | undefined) ?? undefined,
+      limit: typeof args.limit === "number" ? args.limit : 250,
+    });
+  }
+
+  if (toolName === "get_holder_tier") {
+    const explicitAddr = typeof args.address === "string" ? args.address.trim() : "";
+    const resolved =
+      explicitAddr || (auth ? await resolveOwnerWalletAddress(auth, repo) : null);
+    if (!resolved) {
+      return {
+        tierId: "observer",
+        tierName: "Observer",
+        balanceFormatted: "0 GRNT",
+        note: "Pass address (0x...) or authenticate with a wallet-bound API key.",
+      };
+    }
+    return getWalletHolderStatus({ walletAddress: resolved, env, repo });
   }
 
   if (!auth) {

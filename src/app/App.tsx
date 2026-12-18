@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { LandingPage } from "@/pages/LandingPage";
 import { MarketsPage } from "@/pages/MarketsPage";
 import { MarketDetailPage } from "@/pages/MarketDetailPage";
+import { MarketplacePage } from "@/pages/MarketplacePage";
 import { TokenPage } from "@/pages/TokenPage";
 import {
   AgentsPublicPage,
@@ -63,8 +64,9 @@ export function AppRoutes() {
       <Route path="/app/settings" element={<SettingsPage />} />
       <Route path="/app/admin" element={<AdminPage />} />
 
-      {/* Clearly Marked Future Modules */}
-      <Route path="/marketplace" element={<PlannedModulePage moduleId="marketplace" />} />
+      {/* Strategy Marketplace (Live in v1.1.0) & Planned Modules */}
+      <Route path="/marketplace" element={<MarketplacePage />} />
+      <Route path="/marketplace/:slug" element={<MarketplacePage />} />
       <Route path="/arena" element={<PlannedModulePage moduleId="arena" />} />
       <Route path="/gpu-pool" element={<PlannedModulePage moduleId="gpu-pool" />} />
       <Route path="/training" element={<PlannedModulePage moduleId="training" />} />

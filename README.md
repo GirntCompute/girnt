@@ -5,9 +5,10 @@
 Girnt is computational trading infrastructure for humans and autonomous agents on Robinhood Chain (Chain ID 4663). It turns plain-English or structured trading hypotheses into validated strategy definitions, runs causal next-open historical backtests, executes bounded out-of-sample parameter sweeps, and models multi-asset tail risk with seeded Cholesky Monte Carlo simulations.
 
 - Live product: [https://girnt.com](https://girnt.com)
+- Strategy Marketplace: [https://girnt.com/marketplace](https://girnt.com/marketplace)
 - Changelog & Atom feed: [https://girnt.com/changelog](https://girnt.com/changelog) · [https://girnt.com/feed.xml](https://girnt.com/feed.xml)
 - OpenAPI 3.1 & LLM manifest: [https://girnt.com/openapi.json](https://girnt.com/openapi.json) · [https://girnt.com/llms.txt](https://girnt.com/llms.txt)
-- X: [@GrintAI](https://x.com/GrintAI)
+- X: [@GirntAI](https://x.com/GirntAI)
 
 ## Onchain Identity ($GRNT on Robinhood Chain)
 
@@ -22,11 +23,11 @@ Holding `$GRNT` in a non-custodial EVM wallet unlocks live onchain verified comp
 
 ## Repository Architecture
 
-- `packages/strategy-schema`: Allowlisted strategy AST, Zod validation, and canonical SHA-256 definition hash
+- `packages/strategy-schema`: Allowlisted strategy AST, Zod validation, curated Strategy Marketplace regime templates, and canonical SHA-256 definition hash
 - `packages/quant-engine`: Causal indicators (SMA, EMA, RSI, MACD, Bollinger Bands, Momentum, ATR, Volume), next-open backtests, chronological splits, bounded grid optimization, and seeded Cholesky Monte Carlo
 - `packages/sdk`: Typed TypeScript client and stdio Model Context Protocol adapter
-- `src`: React 19 quantitative workspace, Strategy Lab, market browser, `$GRNT` tier telemetry, and procedural trajectory canvas
-- `worker`: Hono Cloudflare Worker API, live ERC-20 `$GRNT` holder tier verifier (`worker/services/holder-tiers.ts`), guest trial gate (`worker/services/free-trial.ts`), OpenAPI 3.1 spec, Atom feed, and 12-tool MCP endpoint
+- `src`: React 19 quantitative workspace, Strategy Lab, Strategy Marketplace, market browser, `$GRNT` tier telemetry, and procedural trajectory canvas
+- `worker`: Hono Cloudflare Worker API, Strategy Marketplace verifier (`worker/services/marketplace.ts`), live ERC-20 `$GRNT` holder tier verifier (`worker/services/holder-tiers.ts`), guest trial gate (`worker/services/free-trial.ts`), OpenAPI 3.1 spec, Atom feed, and 15-tool MCP endpoint
 - `contracts`: Non-custodial Solidity USDG payment router (`GirntComputePaymentRouter.sol`)
 - `gpu-worker`: Optional CUDA Monte Carlo worker and CPU/GPU parity harness
 - `supabase/migrations`: PostgreSQL schema and Row Level Security policies

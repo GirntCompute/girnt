@@ -74,7 +74,7 @@ export function buildLlmsTxt(baseUrl = "https://girnt.com", ca = TOKEN_CA): stri
     "## Canonical Identity & Onchain Verification",
     `- Website: ${baseUrl}`,
     "- GitHub Repository: https://github.com/GirntCompute/girnt",
-    "- X (Twitter): https://x.com/GrintAI",
+    "- X (Twitter): https://x.com/GirntAI",
     `- Network: ${TOKEN_CHAIN_NAME} (Chain ID ${TOKEN_CHAIN_ID}, CAIP-2 eip155:${TOKEN_CHAIN_ID})`,
     `- Token (${TOKEN_TICKER}): ${cleanCa}`,
     `- CAIP-10 Identifier: eip155:${TOKEN_CHAIN_ID}:${cleanCa}`,
@@ -82,6 +82,7 @@ export function buildLlmsTxt(baseUrl = "https://girnt.com", ca = TOKEN_CA): stri
     `- Pons Launchpad: ${LAUNCHPAD_BASE_URL}${cleanCa}`,
     "",
     "## Machine-Readable Discovery",
+    `- Strategy Marketplace: ${baseUrl}/marketplace`,
     `- Changelog: ${baseUrl}/changelog`,
     `- Atom Release Feed: ${baseUrl}/feed.xml`,
     `- OpenAPI 3.1 Specification: ${baseUrl}/openapi.json`,
@@ -120,6 +121,7 @@ export function buildSitemapXml(baseUrl = "https://girnt.com"): string {
   const lastmod = GIRNT_RELEASES[0]?.date ?? "2026-12-18";
   const routes = [
     { path: "/", priority: "1.0" },
+    { path: "/marketplace", priority: "0.9" },
     { path: "/token", priority: "0.9" },
     { path: "/changelog", priority: "0.9" },
     { path: "/markets", priority: "0.8" },
@@ -153,7 +155,7 @@ export function buildSitemapXml(baseUrl = "https://girnt.com"): string {
 export function buildSecurityTxt(baseUrl = "https://girnt.com"): string {
   return [
     "Contact: https://github.com/GirntCompute/girnt/issues",
-    "Contact: https://x.com/GrintAI",
+    "Contact: https://x.com/GirntAI",
     "Expires: 2027-12-31T23:59:59.000Z",
     "Preferred-Languages: en",
     `Canonical: ${baseUrl}/.well-known/security.txt`,
