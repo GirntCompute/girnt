@@ -9,6 +9,7 @@ const NAV_ITEMS = [
   { label: "Strategy Lab", to: "/app/lab" },
   { label: "Compute", to: "/compute" },
   { label: "Agents", to: "/agents" },
+  { label: "$GRNT", to: "/token" },
   { label: "Documentation", to: "/docs" },
 ];
 
@@ -58,7 +59,7 @@ export function PublicNavbar({ transparent = false }: { transparent?: boolean })
           })}
         </nav>
 
-        <div className="hidden lg:flex items-center">
+        <div className="hidden lg:flex items-center gap-2.5">
           <Link
             to="/app"
             onClick={() => trackProductEvent("launch_app_clicked", { source: "navbar" })}
@@ -110,7 +111,7 @@ export function PublicNavbar({ transparent = false }: { transparent?: boolean })
               setMobileOpen(false);
               trackProductEvent("launch_app_clicked", { source: "mobile_nav" });
             }}
-            className="mt-5 w-full h-11 bg-[#2449F5] text-[#F4F8FF] text-sm font-medium inline-flex items-center justify-center gap-2 rounded-[3px]"
+            className="mt-5 bg-[#2449F5] w-full h-11 text-[#F4F8FF] text-sm font-medium inline-flex items-center justify-center gap-2 rounded-[3px]"
           >
             <span>Launch App</span>
             <ArrowUpRight className="w-4 h-4" />
@@ -134,7 +135,7 @@ const footerLink = "hover:text-[#2449F5] transition-colors";
 
 export function PublicFooter() {
   const socialX = import.meta.env.VITE_SOCIAL_X_URL?.trim() || "https://x.com/GrintAI";
-  const socialGithub = import.meta.env.VITE_SOCIAL_GITHUB_URL?.trim() || "";
+  const socialGithub = import.meta.env.VITE_SOCIAL_GITHUB_URL?.trim() || "https://github.com/GirntCompute/girnt";
 
   return (
     <footer className="relative bg-[#F4F8FF] text-[#10172B] border-t border-[#E7EBF3] overflow-hidden">
@@ -146,7 +147,7 @@ export function PublicFooter() {
               The compute layer for trading intelligence.
             </p>
             <p className="text-[11px] font-mono text-[#8A94A8] max-w-xs leading-relaxed">
-              Ticker $GIRNT is reserved for future use. No token is required to use Girnt.
+              Native Robinhood Chain token: $GRNT. Free Research and USDG pay-per-job remain open without holding tokens.
             </p>
           </div>
 
@@ -156,6 +157,7 @@ export function PublicFooter() {
               <li><Link to="/markets" className={footerLink}>Markets</Link></li>
               <li><Link to="/compute" className={footerLink}>Compute</Link></li>
               <li><Link to="/agents" className={footerLink}>Agents</Link></li>
+              <li><Link to="/token" className={footerLink}>Token ($GRNT)</Link></li>
               <li><Link to="/pricing" className={footerLink}>Pricing</Link></li>
             </FooterColumn>
           </div>
@@ -166,6 +168,8 @@ export function PublicFooter() {
               <li><Link to="/docs/api" className={footerLink}>API Reference</Link></li>
               <li><Link to="/status" className={footerLink}>Status</Link></li>
               <li><Link to="/changelog" className={footerLink}>Changelog</Link></li>
+              <li><a href="/feed.xml" className={footerLink}>Atom Feed</a></li>
+              <li><a href="/openapi.json" className={footerLink}>OpenAPI 3.1</a></li>
             </FooterColumn>
           </div>
 

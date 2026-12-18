@@ -279,6 +279,21 @@ export interface Repository {
     recentJobs: ComputeJobRecord[];
   }>;
   expireStaleQuotes(): Promise<number>;
+
+  /* Server-enforced single free guest trial across refreshes & sessions */
+  getGuestTrialStatus(keys: string[]): Promise<{
+    status: "in_progress" | "consumed";
+    operation: string;
+    startedAt: string;
+    consumedAt?: string | null;
+  } | null>;
+  claimGuestTrial(keys: string[], operation: string): Promise<boolean>;
+  finalizeGuestTrial(keys: string[], operation: string): Promise<void>;
+  releaseGuestTrial(keys: string[]): Promise<void>;
+
+  /* Per-wallet daily run counter for $GRNT holder tiers */
+  getWalletDailyRuns(walletAddress: string, utcDate: string): Promise<number>;
+  incrementWalletDailyRuns(walletAddress: string, utcDate: string): Promise<number>;
 }
 
 export class MemoryRepository implements Repository {
@@ -1059,6 +1074,77 @@ export class MemoryRepository implements Repository {
     }
     return count;
   }
+
+  async getGuestTrialStatus(keys: string[]) {
+    const now = Date.now();
+    for (const key of keys) {
+      const val = this.config.get(key) as
+        | {
+            status: "in_progress" | "consumed";
+            operation: string;
+            startedAt: string;
+            consumedAt?: string | null;
+          }
+        | undefined;
+      if (!val) continue;
+      if (val.status === "consumed") return val;
+      if (val.status === "in_progress" && now - Date.parse(val.startedAt) < 45_000) {
+        return val;
+      }
+    }
+    return null;
+  }
+
+  async claimGuestTrial(keys: string[], operation: string): Promise<boolean> {
+    const existing = await this.getGuestTrialStatus(keys);
+    if (existing) return false;
+    const entry = {
+      status: "in_progress" as const,
+      operation,
+      startedAt: new Date().toISOString(),
+      consumedAt: null,
+    };
+    for (const key of keys) {
+      this.config.set(key, entry);
+    }
+    return true;
+  }
+
+  async finalizeGuestTrial(keys: string[], operation: string): Promise<void> {
+    const nowIso = new Date().toISOString();
+    const entry = {
+      status: "consumed" as const,
+      operation,
+      startedAt: nowIso,
+      consumedAt: nowIso,
+    };
+    for (const key of keys) {
+      this.config.set(key, entry);
+    }
+  }
+
+  async releaseGuestTrial(keys: string[]): Promise<void> {
+    for (const key of keys) {
+      const val = this.config.get(key) as { status?: string } | undefined;
+      if (val && val.status === "in_progress") {
+        this.config.delete(key);
+      }
+    }
+  }
+
+  async getWalletDailyRuns(walletAddress: string, utcDate: string): Promise<number> {
+    const key = `holder_daily:${utcDate}:${walletAddress.toLowerCase()}`;
+    const entry = this.config.get(key) as { count?: number } | undefined;
+    return typeof entry?.count === "number" && entry.count > 0 ? entry.count : 0;
+  }
+
+  async incrementWalletDailyRuns(walletAddress: string, utcDate: string): Promise<number> {
+    const key = `holder_daily:${utcDate}:${walletAddress.toLowerCase()}`;
+    const current = await this.getWalletDailyRuns(walletAddress, utcDate);
+    const next = current + 1;
+    this.config.set(key, { count: next, updatedAt: new Date().toISOString() });
+    return next;
+  }
 }
 
 /**
@@ -1202,6 +1288,183 @@ export class SupabaseRepository extends MemoryRepository {
         createdAt: createdWallet.created_at,
       },
     };
+  }
+
+  override async getGuestTrialStatus(keys: string[]) {
+    if (keys.length === 0) return null;
+    const { data, error } = await this.client
+      .from("platform_config")
+      .select("key, value")
+      .in("key", keys);
+
+    if (error || !data) return null;
+    const now = Date.now();
+
+    for (const row of data) {
+      const val = row.value as {
+        status?: "in_progress" | "consumed";
+        operation?: string;
+        startedAt?: string;
+        consumedAt?: string | null;
+      } | null;
+      if (!val || !val.status) continue;
+      if (val.status === "consumed") {
+        return {
+          status: "consumed" as const,
+          operation: val.operation || "compute",
+          startedAt: val.startedAt || new Date(now).toISOString(),
+          consumedAt: val.consumedAt ?? null,
+        };
+      }
+      if (
+        val.status === "in_progress" &&
+        val.startedAt &&
+        now - Date.parse(val.startedAt) < 45_000
+      ) {
+        return {
+          status: "in_progress" as const,
+          operation: val.operation || "compute",
+          startedAt: val.startedAt,
+          consumedAt: null,
+        };
+      }
+    }
+    return null;
+  }
+
+  override async claimGuestTrial(keys: string[], operation: string): Promise<boolean> {
+    if (keys.length === 0) return false;
+    const existing = await this.getGuestTrialStatus(keys);
+    if (existing) return false;
+
+    const nowIso = new Date().toISOString();
+    const entry = {
+      status: "in_progress" as const,
+      operation,
+      startedAt: nowIso,
+      consumedAt: null,
+    };
+
+    /* Clean up any expired (>45s) stale in_progress locks for these keys first */
+    const { data: staleRows } = await this.client
+      .from("platform_config")
+      .select("key, value")
+      .in("key", keys);
+
+    if (staleRows && staleRows.length > 0) {
+      const staleKeys = staleRows
+        .filter((r) => {
+          const v = r.value as { status?: string; startedAt?: string } | null;
+          if (v?.status === "consumed") return false;
+          if (v?.status === "in_progress" && v.startedAt) {
+            return Date.now() - Date.parse(v.startedAt) >= 45_000;
+          }
+          return false;
+        })
+        .map((r) => r.key as string);
+
+      if (staleKeys.length > 0) {
+        await this.client.from("platform_config").delete().in("key", staleKeys);
+      }
+    }
+
+    /* Atomic primary key insert prevents parallel multi-tab race conditions */
+    const primaryKey = keys[0]!;
+    const { error: pkErr } = await this.client.from("platform_config").insert({
+      key: primaryKey,
+      value: entry,
+      updated_at: nowIso,
+    });
+
+    if (pkErr) {
+      return false;
+    }
+
+    if (keys.length > 1) {
+      await this.client.from("platform_config").upsert(
+        keys.slice(1).map((k) => ({
+          key: k,
+          value: entry,
+          updated_at: nowIso,
+        })),
+        { onConflict: "key" }
+      );
+    }
+
+    return true;
+  }
+
+  override async finalizeGuestTrial(keys: string[], operation: string): Promise<void> {
+    if (keys.length === 0) return;
+    const nowIso = new Date().toISOString();
+    const entry = {
+      status: "consumed" as const,
+      operation,
+      startedAt: nowIso,
+      consumedAt: nowIso,
+    };
+
+    await this.client.from("platform_config").upsert(
+      keys.map((k) => ({
+        key: k,
+        value: entry,
+        updated_at: nowIso,
+      })),
+      { onConflict: "key" }
+    );
+
+    await this.client.from("product_events").insert({
+      user_id: null,
+      session_id: keys[0] ?? null,
+      event_name: "guest_free_run_consumed",
+      properties: { operation },
+    });
+  }
+
+  override async releaseGuestTrial(keys: string[]): Promise<void> {
+    if (keys.length === 0) return;
+    const { data } = await this.client
+      .from("platform_config")
+      .select("key, value")
+      .in("key", keys);
+
+    if (!data || data.length === 0) return;
+    const releasable = data
+      .filter((r) => (r.value as { status?: string } | null)?.status === "in_progress")
+      .map((r) => r.key as string);
+
+    if (releasable.length > 0) {
+      await this.client.from("platform_config").delete().in("key", releasable);
+    }
+  }
+
+  override async getWalletDailyRuns(walletAddress: string, utcDate: string): Promise<number> {
+    const key = `holder_daily:${utcDate}:${walletAddress.toLowerCase()}`;
+    const { data, error } = await this.client
+      .from("platform_config")
+      .select("value")
+      .eq("key", key)
+      .maybeSingle();
+
+    if (error || !data) return 0;
+    const count = (data.value as { count?: number } | null)?.count;
+    return typeof count === "number" && count > 0 ? count : 0;
+  }
+
+  override async incrementWalletDailyRuns(walletAddress: string, utcDate: string): Promise<number> {
+    const key = `holder_daily:${utcDate}:${walletAddress.toLowerCase()}`;
+    const current = await this.getWalletDailyRuns(walletAddress, utcDate);
+    const next = current + 1;
+    const nowIso = new Date().toISOString();
+    await this.client.from("platform_config").upsert(
+      {
+        key,
+        value: { count: next, updatedAt: nowIso },
+        updated_at: nowIso,
+      },
+      { onConflict: "key" }
+    );
+    return next;
   }
 }
 

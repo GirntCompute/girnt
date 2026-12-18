@@ -1,5 +1,13 @@
 import { createWorkerApp } from "./app";
 import { ComputeOrchestrator } from "./compute/orchestrator";
+import {
+  buildAtomFeedXml,
+  buildLlmsTxt,
+  buildRobotsTxt,
+  buildSecurityTxt,
+  buildSitemapXml,
+} from "./discovery";
+import { buildOpenApiSpec } from "./openapi";
 import { getRepository } from "./services/repository";
 import type { QueueMessageBody, WorkerEnv } from "./types";
 
@@ -39,6 +47,17 @@ export async function processComputeQueueBatch(
   }
 }
 
+function discoveryResponse(body: string, contentType: string): Response {
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "Content-Type": contentType,
+      "Cache-Control": "public, max-age=300",
+      "Access-Control-Allow-Origin": "*",
+    },
+  });
+}
+
 export default {
   async fetch(
     request: Request,
@@ -46,16 +65,72 @@ export default {
     ctx: ExecutionContextLike
   ): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/api/")) {
+    const pathname = url.pathname;
+
+    if (pathname.startsWith("/api/")) {
       return app.fetch(request, env, ctx as never);
     }
 
+    if (request.method === "GET" || request.method === "HEAD") {
+      const origin = "https://girnt.com";
+      if (pathname === "/feed.xml" || pathname === "/atom.xml") {
+        return discoveryResponse(
+          buildAtomFeedXml(origin),
+          "application/atom+xml; charset=utf-8"
+        );
+      }
+      if (pathname === "/openapi.json") {
+        return discoveryResponse(
+          JSON.stringify(buildOpenApiSpec(origin), null, 2),
+          "application/json; charset=utf-8"
+        );
+      }
+      if (pathname === "/llms.txt") {
+        return discoveryResponse(
+          buildLlmsTxt(origin, env.TOKEN_CA),
+          "text/plain; charset=utf-8"
+        );
+      }
+      if (pathname === "/robots.txt") {
+        return discoveryResponse(buildRobotsTxt(origin), "text/plain; charset=utf-8");
+      }
+      if (pathname === "/sitemap.xml") {
+        return discoveryResponse(
+          buildSitemapXml(origin),
+          "application/xml; charset=utf-8"
+        );
+      }
+      if (pathname === "/.well-known/security.txt" || pathname === "/security.txt") {
+        return discoveryResponse(buildSecurityTxt(origin), "text/plain; charset=utf-8");
+      }
+    }
+
     if (env.ASSETS) {
+      if (
+        (request.method === "GET" || request.method === "HEAD") &&
+        (pathname === "/changelog" || pathname === "/changelog/")
+      ) {
+        const clRes = await env.ASSETS.fetch(
+          new Request(new URL("/changelog.html", request.url), request)
+        );
+        if (clRes.status === 200) return clRes;
+      }
+
+      if (
+        (request.method === "GET" || request.method === "HEAD") &&
+        (pathname === "/token" || pathname === "/token/")
+      ) {
+        const tkRes = await env.ASSETS.fetch(
+          new Request(new URL("/token.html", request.url), request)
+        );
+        if (tkRes.status === 200) return tkRes;
+      }
+
       const assetRes = await env.ASSETS.fetch(request);
       if (assetRes.status !== 404) {
         return assetRes;
       }
-      const hasExtension = /\.[a-z0-9]{1,8}$/i.test(url.pathname);
+      const hasExtension = /\.[a-z0-9]{1,8}$/i.test(pathname);
       if (!hasExtension && (request.method === "GET" || request.method === "HEAD")) {
         return env.ASSETS.fetch(new Request(new URL("/index.html", request.url), request));
       }

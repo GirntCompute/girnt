@@ -27,6 +27,16 @@ import {
   verifySignedWalletAuth,
 } from "./services/auth";
 import { verifyAndRecordOnchainPayment } from "./services/payments";
+import {
+  attachTrialCookie,
+  deriveGuestTrialIdentity,
+  resolveComputeAccess,
+} from "./services/free-trial";
+import {
+  checkWorkloadTierAllowance,
+  getWalletHolderStatus,
+  resolveOwnerWalletAddress,
+} from "./services/holder-tiers";
 import { getRepository } from "./services/repository";
 import {
   ROBINHOOD_MAINNET,
@@ -130,7 +140,13 @@ export function createWorkerApp() {
     cors({
       origin: (origin) => origin || "*",
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowHeaders: ["Content-Type", "Authorization", "X-API-Key", "Idempotency-Key"],
+      allowHeaders: [
+        "Content-Type",
+        "Authorization",
+        "X-API-Key",
+        "Idempotency-Key",
+        "X-Girnt-Guest-Id",
+      ],
       credentials: true,
     })
   );
@@ -229,6 +245,54 @@ export function createWorkerApp() {
       mainnetPaymentsEnabled: c.env.MAINNET_PAYMENTS_ENABLED === "true",
       tiers,
     });
+  });
+
+  app.get("/api/v1/trial/status", async (c) => {
+    const auth = c.get("auth");
+    if (auth) {
+      return okJson(c, {
+        authenticated: true,
+        freeRunAvailable: true,
+        unlimited: true,
+        consumedOperation: null,
+        consumedAt: null,
+      });
+    }
+    const repo = getRepository(c.env);
+    const identity = await deriveGuestTrialIdentity(c.req.raw, c.env);
+    attachTrialCookie(c, identity.cookieValue, c.req.url);
+    const status = await repo.getGuestTrialStatus(identity.keys);
+    return okJson(c, {
+      authenticated: false,
+      freeRunAvailable: status === null,
+      unlimited: false,
+      consumedOperation: status?.operation ?? null,
+      consumedAt: status?.consumedAt ?? null,
+    });
+  });
+
+  app.get("/api/v1/token/tier", async (c) => {
+    const repo = getRepository(c.env);
+    const auth = c.get("auth");
+    const queryAddress = c.req.query("address")?.trim() || null;
+    const forceRefresh = c.req.query("refresh") === "1" || c.req.query("refresh") === "true";
+
+    let walletAddress: string | null = null;
+    if (auth) {
+      walletAddress = await resolveOwnerWalletAddress(auth, repo);
+    }
+    if (!walletAddress && queryAddress && /^0x[a-fA-F0-9]{40}$/.test(queryAddress)) {
+      walletAddress = queryAddress.toLowerCase();
+    }
+
+    const holderStatus = await getWalletHolderStatus({
+      walletAddress,
+      env: c.env,
+      repo,
+      forceRefresh,
+    });
+
+    return okJson(c, holderStatus);
   });
 
   app.get("/api/v1/openapi.json", (c) => {
@@ -352,7 +416,7 @@ export function createWorkerApp() {
   app.get("/api/v1/auth/me", async (c) => {
     const auth = c.get("auth");
     if (!auth) {
-      return okJson(c, { authenticated: false, profile: null, wallets: [] });
+      return okJson(c, { authenticated: false, profile: null, wallets: [], holderStatus: null });
     }
     const repo = getRepository(c.env);
     const [profile, wallets, dailySpendMinorUnits] = await Promise.all([
@@ -360,6 +424,12 @@ export function createWorkerApp() {
       repo.listWalletsByUser(auth.userId),
       repo.getUserDailySpendMinorUnits(auth.userId),
     ]);
+    const primaryWallet = auth.walletAddress ?? wallets[0]?.address ?? null;
+    const holderStatus = await getWalletHolderStatus({
+      walletAddress: primaryWallet,
+      env: c.env,
+      repo,
+    });
     return okJson(c, {
       authenticated: true,
       authMethod: auth.authMethod,
@@ -367,6 +437,7 @@ export function createWorkerApp() {
       profile,
       wallets,
       dailySpendMinorUnits,
+      holderStatus,
     });
   });
 
@@ -477,12 +548,34 @@ export function createWorkerApp() {
   });
 
   app.post("/api/v1/markets/:assetId/analyze", async (c) => {
+    const repo = getRepository(c.env);
+    const access = await resolveComputeAccess({
+      c,
+      repo,
+      operation: "market_analyze",
+    });
+    if (!access.allowed) {
+      return errJson(c, access.status, access.code, access.message);
+    }
+
     try {
+      const tierCheck = await checkWorkloadTierAllowance({
+        auth: access.auth,
+        isGuestTrial: access.isGuestTrial,
+        env: c.env,
+        repo,
+      });
+      if (!tierCheck.allowed) {
+        await access.release();
+        return errJson(c, 403, tierCheck.code, tierCheck.message);
+      }
+
       const assetId = decodeURIComponent(c.req.param("assetId"));
       const market = new UnifiedMarketDataProvider(c.env);
       const ai = new OpenAIResponsesIntelligenceProvider(c.env);
       const details = await market.getAssetDetails(assetId);
       if (!details) {
+        await access.release();
         return errJson(c, 404, "ASSET_NOT_FOUND", `Instrument '${assetId}' was not found.`);
       }
 
@@ -513,8 +606,14 @@ export function createWorkerApp() {
         asset: details.asset,
         recentCandlesSummary,
       });
-      return okJson(c, { analysis });
+      await access.finalize();
+      await tierCheck.recordRun();
+      return okJson(c, {
+        analysis,
+        freeTrialConsumed: access.isGuestTrial,
+      });
     } catch (err) {
+      await access.release();
       return mapDomainError(c, err);
     }
   });
@@ -556,17 +655,14 @@ export function createWorkerApp() {
    * STRATEGIES & QUANTITATIVE RESEARCH ENDPOINTS
    * ---------------------------------------------------------------------- */
   app.post("/api/v1/strategies/generate", async (c) => {
-    const auth = c.get("auth");
-    if (!auth) {
-      return errJson(
-        c,
-        401,
-        "UNAUTHORIZED",
-        "Connect and sign in with your wallet or provide a scoped API key to run Girnt Intelligence."
-      );
-    }
-    if (!hasRequiredScope(auth, "research:run")) {
-      return errJson(c, 403, "FORBIDDEN", "API key lacks research:run scope.");
+    const repo = getRepository(c.env);
+    const access = await resolveComputeAccess({
+      c,
+      repo,
+      operation: "strategy_generate",
+    });
+    if (!access.allowed) {
+      return errJson(c, access.status, access.code, access.message);
     }
 
     try {
@@ -578,11 +674,21 @@ export function createWorkerApp() {
         quoteId: z.string().uuid().optional(),
       });
       const body = schema.parse(await c.req.json());
-      const repo = getRepository(c.env);
+      const tierCheck = await checkWorkloadTierAllowance({
+        auth: access.auth,
+        isGuestTrial: access.isGuestTrial,
+        env: c.env,
+        repo,
+      });
+      if (!tierCheck.allowed) {
+        await access.release();
+        return errJson(c, 403, tierCheck.code, tierCheck.message);
+      }
+
       const orchestrator = new ComputeOrchestrator(c.env, repo);
 
       const { job, result } = await orchestrator.submitComputeJob({
-        auth,
+        auth: access.auth,
         operation: "strategy_generate",
         input: body,
         quoteId: body.quoteId ?? null,
@@ -591,6 +697,7 @@ export function createWorkerApp() {
       });
 
       if (job.status === "FAILED") {
+        await access.release();
         return errJson(
           c,
           job.errorCode === "OPENAI_API_KEY_REQUIRED" ? 503 : 400,
@@ -606,10 +713,16 @@ export function createWorkerApp() {
       };
       const definitionHash = await computeStrategyDefinitionHash(payload.strategy);
 
+      await access.finalize();
+      await tierCheck.recordRun();
       await repo.recordProductEvent({
-        userId: auth.userId,
+        userId: access.isGuestTrial ? null : access.auth.userId,
         eventName: "strategy_generated",
-        properties: { assets: payload.strategy.assets, timeframe: payload.strategy.timeframe },
+        properties: {
+          assets: payload.strategy.assets,
+          timeframe: payload.strategy.timeframe,
+          guestTrial: access.isGuestTrial,
+        },
       });
 
       return okJson(c, {
@@ -618,8 +731,10 @@ export function createWorkerApp() {
         definitionHash,
         rationale: payload.rationale,
         model: payload.model,
+        freeTrialConsumed: access.isGuestTrial,
       });
     } catch (err) {
+      await access.release();
       return mapDomainError(c, err);
     }
   });
@@ -685,13 +800,16 @@ export function createWorkerApp() {
 
   /* Backtests */
   app.post("/api/v1/backtests", async (c) => {
-    const auth = c.get("auth");
-    if (!auth) {
-      return errJson(c, 401, "UNAUTHORIZED", "Sign in with your wallet or use an Agent API key to run backtests.");
+    const repo = getRepository(c.env);
+    const access = await resolveComputeAccess({
+      c,
+      repo,
+      operation: "backtest",
+    });
+    if (!access.allowed) {
+      return errJson(c, access.status, access.code, access.message);
     }
-    if (!hasRequiredScope(auth, "research:run")) {
-      return errJson(c, 403, "FORBIDDEN", "API key lacks research:run scope.");
-    }
+
     try {
       const schema = z.object({
         strategy: StrategyDefinitionSchema,
@@ -705,13 +823,28 @@ export function createWorkerApp() {
         strategyVersionId: z.string().uuid().optional(),
       });
       const body = schema.parse(await c.req.json());
-      const repo = getRepository(c.env);
+      const effectiveBars = body.candles ? body.candles.length : body.limit;
+      const tierCheck = await checkWorkloadTierAllowance({
+        auth: access.auth,
+        isGuestTrial: access.isGuestTrial,
+        env: c.env,
+        repo,
+        bars: effectiveBars,
+      });
+      if (!tierCheck.allowed) {
+        await access.release();
+        return errJson(c, 403, tierCheck.code, tierCheck.message);
+      }
+
       const orchestrator = new ComputeOrchestrator(c.env, repo);
 
       const { job, result } = await orchestrator.submitComputeJob({
-        auth,
+        auth: access.auth,
         operation: "backtest",
-        input: body,
+        input: {
+          ...body,
+          includeExplanation: access.isGuestTrial ? false : body.includeExplanation,
+        },
         quoteId: body.quoteId ?? null,
         strategyVersionId: body.strategyVersionId ?? null,
         idempotencyKey: c.req.header("Idempotency-Key") ?? null,
@@ -719,6 +852,7 @@ export function createWorkerApp() {
       });
 
       if (job.status === "FAILED") {
+        await access.release();
         return errJson(
           c,
           job.errorCode === "ALPACA_CREDENTIALS_REQUIRED" ? 503 : 400,
@@ -727,10 +861,16 @@ export function createWorkerApp() {
         );
       }
 
+      await access.finalize();
+      await tierCheck.recordRun();
       await repo.recordProductEvent({
-        userId: auth.userId,
+        userId: access.isGuestTrial ? null : access.auth.userId,
         eventName: "backtest_completed",
-        properties: { jobId: job.id, symbol: body.symbol ?? body.strategy.assets[0] },
+        properties: {
+          jobId: job.id,
+          symbol: body.symbol ?? body.strategy.assets[0],
+          guestTrial: access.isGuestTrial,
+        },
       });
 
       return okJson(c, {
@@ -738,21 +878,26 @@ export function createWorkerApp() {
         result: result?.resultInline ?? null,
         datasetHash: result?.datasetHash ?? null,
         engineVersion: result?.engineVersion ?? null,
+        freeTrialConsumed: access.isGuestTrial,
       });
     } catch (err) {
+      await access.release();
       return mapDomainError(c, err);
     }
   });
 
   /* Parameter Optimizer */
   app.post("/api/v1/optimizations", async (c) => {
-    const auth = c.get("auth");
-    if (!auth) {
-      return errJson(c, 401, "UNAUTHORIZED", "Sign in with your wallet or use an Agent API key to run parameter optimizations.");
+    const repo = getRepository(c.env);
+    const access = await resolveComputeAccess({
+      c,
+      repo,
+      operation: "optimize",
+    });
+    if (!access.allowed) {
+      return errJson(c, access.status, access.code, access.message);
     }
-    if (!hasRequiredScope(auth, "research:run")) {
-      return errJson(c, 403, "FORBIDDEN", "API key lacks research:run scope.");
-    }
+
     try {
       const schema = z.object({
         strategy: StrategyDefinitionSchema,
@@ -769,26 +914,52 @@ export function createWorkerApp() {
         quoteId: z.string().uuid().optional(),
       });
       const body = schema.parse(await c.req.json());
-      const repo = getRepository(c.env);
+      const effectiveBars = body.candles ? body.candles.length : body.limit;
+      const tierCheck = await checkWorkloadTierAllowance({
+        auth: access.auth,
+        isGuestTrial: access.isGuestTrial,
+        env: c.env,
+        repo,
+        bars: effectiveBars,
+        maxEvaluations: body.maxEvaluations,
+      });
+      if (!tierCheck.allowed) {
+        await access.release();
+        return errJson(c, 403, tierCheck.code, tierCheck.message);
+      }
+
+      const cappedBody = access.isGuestTrial
+        ? {
+            ...body,
+            maxEvaluations: Math.min(body.maxEvaluations, 36),
+            preferGpu: false,
+            includeExplanation: false,
+          }
+        : body;
       const orchestrator = new ComputeOrchestrator(c.env, repo);
 
       await repo.recordProductEvent({
-        userId: auth.userId,
-        eventName: body.preferGpu ? "gpu_workload_requested" : "optimization_requested",
-        properties: { maxEvaluations: body.maxEvaluations, objective: body.objective },
+        userId: access.isGuestTrial ? null : access.auth.userId,
+        eventName: cappedBody.preferGpu ? "gpu_workload_requested" : "optimization_requested",
+        properties: {
+          maxEvaluations: cappedBody.maxEvaluations,
+          objective: cappedBody.objective,
+          guestTrial: access.isGuestTrial,
+        },
       });
 
       const { job, result } = await orchestrator.submitComputeJob({
-        auth,
+        auth: access.auth,
         operation: "optimize",
-        input: body,
-        quoteId: body.quoteId ?? null,
-        preferGpu: body.preferGpu,
+        input: cappedBody,
+        quoteId: cappedBody.quoteId ?? null,
+        preferGpu: cappedBody.preferGpu,
         idempotencyKey: c.req.header("Idempotency-Key") ?? null,
         executeInline: true,
       });
 
       if (job.status === "FAILED") {
+        await access.release();
         return errJson(
           c,
           job.errorCode?.includes("REQUIRED") || job.errorCode?.includes("DISABLED") ? 503 : 400,
@@ -797,25 +968,32 @@ export function createWorkerApp() {
         );
       }
 
+      await access.finalize();
+      await tierCheck.recordRun();
       return okJson(c, {
         job,
         result: result?.resultInline ?? null,
-        gpuPoolSchedule: evaluateGpuPoolCompatibility("optimize", body, c.env),
+        gpuPoolSchedule: evaluateGpuPoolCompatibility("optimize", cappedBody, c.env),
+        freeTrialConsumed: access.isGuestTrial,
       });
     } catch (err) {
+      await access.release();
       return mapDomainError(c, err);
     }
   });
 
   /* Monte Carlo Simulator */
   app.post("/api/v1/simulations", async (c) => {
-    const auth = c.get("auth");
-    if (!auth) {
-      return errJson(c, 401, "UNAUTHORIZED", "Sign in with your wallet or use an Agent API key to run simulations.");
+    const repo = getRepository(c.env);
+    const access = await resolveComputeAccess({
+      c,
+      repo,
+      operation: "simulate",
+    });
+    if (!access.allowed) {
+      return errJson(c, access.status, access.code, access.message);
     }
-    if (!hasRequiredScope(auth, "research:run")) {
-      return errJson(c, 403, "FORBIDDEN", "API key lacks research:run scope.");
-    }
+
     try {
       const schema = z.object({
         assets: z
@@ -841,26 +1019,50 @@ export function createWorkerApp() {
         quoteId: z.string().uuid().optional(),
       });
       const body = schema.parse(await c.req.json());
-      const repo = getRepository(c.env);
+      const tierCheck = await checkWorkloadTierAllowance({
+        auth: access.auth,
+        isGuestTrial: access.isGuestTrial,
+        env: c.env,
+        repo,
+        numPaths: body.numPaths,
+      });
+      if (!tierCheck.allowed) {
+        await access.release();
+        return errJson(c, 403, tierCheck.code, tierCheck.message);
+      }
+
+      const cappedBody = access.isGuestTrial
+        ? {
+            ...body,
+            numPaths: Math.min(body.numPaths, 1000),
+            preferGpu: false,
+            includeExplanation: false,
+          }
+        : body;
       const orchestrator = new ComputeOrchestrator(c.env, repo);
 
       await repo.recordProductEvent({
-        userId: auth.userId,
-        eventName: body.preferGpu ? "gpu_workload_requested" : "simulation_requested",
-        properties: { numPaths: body.numPaths, horizonDays: body.horizonDays },
+        userId: access.isGuestTrial ? null : access.auth.userId,
+        eventName: cappedBody.preferGpu ? "gpu_workload_requested" : "simulation_requested",
+        properties: {
+          numPaths: cappedBody.numPaths,
+          horizonDays: cappedBody.horizonDays,
+          guestTrial: access.isGuestTrial,
+        },
       });
 
       const { job, result } = await orchestrator.submitComputeJob({
-        auth,
+        auth: access.auth,
         operation: "simulate",
-        input: body,
-        quoteId: body.quoteId ?? null,
-        preferGpu: body.preferGpu,
+        input: cappedBody,
+        quoteId: cappedBody.quoteId ?? null,
+        preferGpu: cappedBody.preferGpu,
         idempotencyKey: c.req.header("Idempotency-Key") ?? null,
         executeInline: true,
       });
 
       if (job.status === "FAILED") {
+        await access.release();
         return errJson(
           c,
           job.errorCode?.includes("DISABLED") ? 503 : 400,
@@ -869,25 +1071,32 @@ export function createWorkerApp() {
         );
       }
 
+      await access.finalize();
+      await tierCheck.recordRun();
       return okJson(c, {
         job,
         result: result?.resultInline ?? null,
-        gpuPoolSchedule: evaluateGpuPoolCompatibility("simulate", body, c.env),
+        gpuPoolSchedule: evaluateGpuPoolCompatibility("simulate", cappedBody, c.env),
+        freeTrialConsumed: access.isGuestTrial,
       });
     } catch (err) {
+      await access.release();
       return mapDomainError(c, err);
     }
   });
 
   /* Portfolio Lab */
   app.post("/api/v1/portfolio/analyze", async (c) => {
-    const auth = c.get("auth");
-    if (!auth) {
-      return errJson(c, 401, "UNAUTHORIZED", "Sign in with your wallet or use an Agent API key to analyze portfolios.");
+    const repo = getRepository(c.env);
+    const access = await resolveComputeAccess({
+      c,
+      repo,
+      operation: "portfolio_analyze",
+    });
+    if (!access.allowed) {
+      return errJson(c, access.status, access.code, access.message);
     }
-    if (!hasRequiredScope(auth, "research:run")) {
-      return errJson(c, 403, "FORBIDDEN", "API key lacks research:run scope.");
-    }
+
     try {
       const schema = z.object({
         allocations: z
@@ -906,19 +1115,33 @@ export function createWorkerApp() {
         quoteId: z.string().uuid().optional(),
       });
       const body = schema.parse(await c.req.json());
-      const repo = getRepository(c.env);
+      const tierCheck = await checkWorkloadTierAllowance({
+        auth: access.auth,
+        isGuestTrial: access.isGuestTrial,
+        env: c.env,
+        repo,
+      });
+      if (!tierCheck.allowed) {
+        await access.release();
+        return errJson(c, 403, tierCheck.code, tierCheck.message);
+      }
+
       const orchestrator = new ComputeOrchestrator(c.env, repo);
 
       const { job, result } = await orchestrator.submitComputeJob({
-        auth,
+        auth: access.auth,
         operation: "portfolio_analyze",
-        input: body,
+        input: {
+          ...body,
+          includeExplanation: access.isGuestTrial ? false : body.includeExplanation,
+        },
         quoteId: body.quoteId ?? null,
         idempotencyKey: c.req.header("Idempotency-Key") ?? null,
         executeInline: true,
       });
 
       if (job.status === "FAILED") {
+        await access.release();
         return errJson(
           c,
           job.errorCode === "ALPACA_CREDENTIALS_REQUIRED" ? 503 : 400,
@@ -927,8 +1150,15 @@ export function createWorkerApp() {
         );
       }
 
-      return okJson(c, { job, result: result?.resultInline ?? null });
+      await access.finalize();
+      await tierCheck.recordRun();
+      return okJson(c, {
+        job,
+        result: result?.resultInline ?? null,
+        freeTrialConsumed: access.isGuestTrial,
+      });
     } catch (err) {
+      await access.release();
       return mapDomainError(c, err);
     }
   });
@@ -1221,6 +1451,24 @@ export function createWorkerApp() {
       });
       const body = schema.parse(await c.req.json());
       const repo = getRepository(c.env);
+
+      const existingKeys = await repo.listApiKeys(auth.userId);
+      const activeKeyCount = existingKeys.filter((k) => k.revokedAt === null).length;
+      const ownerWallet = await resolveOwnerWalletAddress(auth, repo);
+      const holderStatus = await getWalletHolderStatus({
+        walletAddress: ownerWallet,
+        env: c.env,
+        repo,
+      });
+      if (activeKeyCount >= holderStatus.tier.maxApiKeys) {
+        return errJson(
+          c,
+          403,
+          "TIER_UPGRADE_REQUIRED",
+          `${holderStatus.tier.name} tier allows up to ${holderStatus.tier.maxApiKeys} active Agent API keys (${holderStatus.balanceFormatted}). Hold more $GRNT or revoke an unused key.`
+        );
+      }
+
       const { plaintextKey, keyHash, keyPrefix } = await generateScopedApiKey();
 
       const record = await repo.createApiKey({

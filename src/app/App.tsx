@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { LandingPage } from "@/pages/LandingPage";
 import { MarketsPage } from "@/pages/MarketsPage";
 import { MarketDetailPage } from "@/pages/MarketDetailPage";
+import { TokenPage } from "@/pages/TokenPage";
 import {
   AgentsPublicPage,
   ComputeInfrastructurePage,
@@ -35,6 +36,8 @@ export function AppRoutes() {
       <Route path="/markets/:assetId" element={<MarketDetailPage />} />
       <Route path="/compute" element={<ComputeInfrastructurePage />} />
       <Route path="/agents" element={<AgentsPublicPage />} />
+      <Route path="/token" element={<TokenPage />} />
+      <Route path="/token.html" element={<TokenPage />} />
       <Route path="/pricing" element={<PricingPublicPage />} />
       <Route path="/docs" element={<DocsPage />} />
       <Route path="/docs/api" element={<DocsPage apiTab />} />

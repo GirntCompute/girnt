@@ -6,12 +6,12 @@
     <title>Girnt · Compute your edge.</title>
     <meta
       name="description"
-      content="Computational trading infrastructure for humans and autonomous agents. Build strategies, backtest real markets, optimize parameters, and run quantitative simulations."
+      content="Computational trading infrastructure for humans and autonomous agents on Robinhood Chain. Build strategies, backtest real markets, optimize parameters, and run quantitative simulations."
     />
     <meta property="og:title" content="Girnt · Compute your edge." />
     <meta
       property="og:description"
-      content="The compute layer for trading intelligence. Markets, deterministic backtesting, Monte Carlo simulation, and autonomous agent APIs."
+      content="The compute layer for trading intelligence on Robinhood Chain (Chain ID 4663). Markets, deterministic backtesting, Monte Carlo simulation, and autonomous agent APIs."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://girnt.com/" />
@@ -25,6 +25,11 @@
     />
     <meta name="twitter:image" content="https://girnt.com/og-image.png" />
     <link rel="canonical" href="https://girnt.com/" />
+    <link rel="alternate" type="application/atom+xml" title="Girnt Changelog" href="https://girnt.com/feed.xml" />
+    <link rel="service-desc" href="https://girnt.com/openapi.json" />
+    <link rel="describedby" href="https://girnt.com/llms.txt" />
+    <link rel="me" href="https://github.com/GirntCompute/girnt" />
+    <link rel="me" href="https://x.com/GrintAI" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -34,9 +39,27 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500&family=Space+Grotesk:wght@300;400;500;600&display=swap"
       rel="stylesheet"
     />
+    <!-- GIRNT_HTML_HEAD_START -->
+    <script id="girnt-token-config">window.__GIRNT_TOKEN__={"ticker":"$GRNT","symbol":"GRNT","chainId":4663,"ca":"0x5da02dc452ec690b6f96e14acc84f754c25fd97f","buyUrl":"https://ponsfamily.com/launchpad/0x5da02dc452ec690b6f96e14acc84f754c25fd97f","explorerUrl":"https://robinhoodchain.blockscout.com/token/0x5da02dc452ec690b6f96e14acc84f754c25fd97f"};</script>
+    <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://girnt.com/#organization","name":"Girnt","url":"https://girnt.com","logo":"https://girnt.com/brand/logo-512.png","sameAs":["https://x.com/GrintAI","https://github.com/GirntCompute/girnt"],"identifier":[{"@type":"PropertyValue","propertyID":"CAIP-10","name":"$GRNT token contract","value":"eip155:4663:0x5da02dc452ec690b6f96e14acc84f754c25fd97f"}]},{"@type":"SoftwareSourceCode","name":"Girnt","codeRepository":"https://github.com/GirntCompute/girnt","url":"https://girnt.com","version":"1.0.0","license":"https://opensource.org/licenses/MIT"},{"@type":"WebAPI","name":"Girnt Computational Trading Infrastructure API","url":"https://girnt.com/api/v1","documentation":"https://girnt.com/openapi.json","provider":{"@id":"https://girnt.com/#organization"}}]}</script>
+    <!-- GIRNT_HTML_HEAD_END -->
   </head>
   <body class="antialiased selection:bg-[#2449F5]/20 selection:text-[#10172B]">
-    <div id="root"></div>
+    <div id="root">
+      <!-- GIRNT_HTML_BODY_START -->
+      <div id="girnt-hero-token-static" data-token-ca="0x5da02dc452ec690b6f96e14acc84f754c25fd97f" data-chain-id="4663" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">
+        <span>Girnt on Robinhood Chain (Chain ID 4663)</span>
+        <span>$GRNT</span>
+        <span id="girnt-raw-ca">0x5da02dc452ec690b6f96e14acc84f754c25fd97f</span>
+        <a href="https://ponsfamily.com/launchpad/0x5da02dc452ec690b6f96e14acc84f754c25fd97f" target="_blank" rel="noopener">Buy on Pons</a>
+        <a href="https://robinhoodchain.blockscout.com/token/0x5da02dc452ec690b6f96e14acc84f754c25fd97f" target="_blank" rel="noopener">Blockscout</a>
+        <a href="https://github.com/GirntCompute/girnt" rel="me noopener">GitHub</a>
+        <a href="https://x.com/GrintAI" rel="me noopener">@GrintAI</a>
+        <a href="https://girnt.com/changelog">Changelog</a>
+        <a href="https://girnt.com/feed.xml">Atom Feed</a>
+      </div>
+      <!-- GIRNT_HTML_BODY_END -->
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

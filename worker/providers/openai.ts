@@ -240,8 +240,19 @@ export class OpenAIResponsesIntelligenceProvider implements GirntIntelligencePro
     return Boolean(this.env.OPENAI_API_KEY && this.env.OPENAI_API_KEY.trim().length > 0);
   }
 
+  private isOpenRouter(): boolean {
+    return Boolean(this.env.OPENAI_API_KEY?.trim().startsWith("sk-or-"));
+  }
+
   private getModel(): string {
-    return this.env.OPENAI_MODEL || "gpt-4.1-mini";
+    const raw = (this.env.OPENAI_MODEL || "").trim();
+    if (this.isOpenRouter()) {
+      if (!raw || raw === "gpt-4.1-mini" || raw === "openai/gpt-4.1-mini") {
+        return "qwen/qwen-2.5-72b-instruct";
+      }
+      return raw.includes("/") ? raw : `qwen/${raw}`;
+    }
+    return raw || "gpt-4.1-mini";
   }
 
   private getMaxOutputTokens(): number {
@@ -262,11 +273,83 @@ export class OpenAIResponsesIntelligenceProvider implements GirntIntelligencePro
       );
     }
 
+    const systemText = `${params.systemPrompt}\nNever invent market prices, historical candles, backtest returns, equity curves, or GPU hardware metrics. Use only verified data supplied in context. Never use em-dashes or en-dashes in prose.`;
+    const apiKey = this.env.OPENAI_API_KEY!.trim();
+
+    if (this.isOpenRouter()) {
+      const orSystemPrompt = `${systemText}\n\nRespond ONLY with a single valid JSON object (no markdown fences, no commentary) matching this exact JSON Schema:\n${JSON.stringify(params.schema)}`;
+      const primary = this.getModel();
+      const fallbackModels = Array.from(
+        new Set([
+          primary,
+          "qwen/qwen-2.5-72b-instruct",
+          "mistralai/mistral-small-3.1-24b-instruct",
+          "deepseek/deepseek-chat-v3-0324",
+        ])
+      );
+
+      const orRes = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+          "HTTP-Referer": "https://girnt.com",
+          "X-Title": "Girnt",
+        },
+        body: JSON.stringify({
+          models: fallbackModels,
+          max_tokens: this.getMaxOutputTokens(),
+          temperature: 0.2,
+          messages: [
+            { role: "system", content: orSystemPrompt },
+            { role: "user", content: params.userPrompt },
+          ],
+        }),
+        signal: AbortSignal.timeout(28_000),
+      });
+
+      if (!orRes.ok) {
+        const errBody = await orRes.text().catch(() => "");
+        throw new Error(
+          `AI inference provider error (HTTP ${orRes.status}): ${errBody.slice(0, 240)}`
+        );
+      }
+
+      const orData = (await orRes.json()) as {
+        choices?: Array<{
+          message?: { content?: string | null; refusal?: string | null };
+        }>;
+      };
+
+      const msg = orData.choices?.[0]?.message;
+      if (msg?.refusal) {
+        throw new Error(`Model declined request: ${msg.refusal}`);
+      }
+
+      const rawContent = (msg?.content ?? "").trim();
+      const stripped = rawContent
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/\s*```$/i, "")
+        .trim();
+      const startBrace = stripped.indexOf("{");
+      const endBrace = stripped.lastIndexOf("}");
+      const cleanedJson =
+        startBrace >= 0 && endBrace > startBrace
+          ? stripped.slice(startBrace, endBrace + 1)
+          : stripped;
+
+      if (!cleanedJson) {
+        throw new Error("AI inference provider returned an empty structured output payload.");
+      }
+
+      return JSON.parse(cleanedJson) as T;
+    }
+
     const res = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${this.env.OPENAI_API_KEY}`,
+        Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         model: this.getModel(),
@@ -277,7 +360,7 @@ export class OpenAIResponsesIntelligenceProvider implements GirntIntelligencePro
             content: [
               {
                 type: "input_text",
-                text: `${params.systemPrompt}\nNever invent market prices, historical candles, backtest returns, equity curves, or GPU hardware metrics. Use only verified data supplied in context. Never use em-dashes or en-dashes in prose.`,
+                text: systemText,
               },
             ],
           },
@@ -377,7 +460,7 @@ export class OpenAIResponsesIntelligenceProvider implements GirntIntelligencePro
       schemaName: "girnt_strategy_generation",
       schema: STRATEGY_GENERATION_JSON_SCHEMA,
       systemPrompt:
-        "You are Girnt Intelligence, a quantitative strategy architect. Convert the user trading hypothesis into a strictly valid long-only StrategyDefinition using allowlisted indicators and operators. Never promise trading profits.",
+        "You are Girnt Intelligence, a quantitative strategy architect. Convert the user trading hypothesis into a strictly valid long-only StrategyDefinition using allowlisted indicators and operators. Every rule with leftKind or rightKind equal to 'indicator' must reference an exact id present in indicators. Express stopLossPct and takeProfitPct as decimal fractions (for example 0.05 for 5% stop loss, 0.15 for 15% take profit, or null). Never promise trading profits.",
       userPrompt: JSON.stringify({
         hypothesis: cleanPrompt,
         preferredAssets: params.preferredAssets ?? ["BTC/USD"],
@@ -389,12 +472,28 @@ export class OpenAIResponsesIntelligenceProvider implements GirntIntelligencePro
       params.preferredAssets?.[0] ?? raw.strategy.assets[0] ?? "BTC/USD";
     const isCrypto = primaryAsset.includes("/");
 
+    const normalizeStopLoss = (v: number | null): number | null => {
+      if (v === null || !Number.isFinite(v) || v <= 0) return null;
+      const frac = v > 0.75 ? v / 100 : v;
+      return Math.min(0.75, Math.max(0.002, frac));
+    };
+    const normalizeTakeProfit = (v: number | null): number | null => {
+      if (v === null || !Number.isFinite(v) || v <= 0) return null;
+      const frac = v > 5.0 ? v / 100 : v;
+      return Math.min(5.0, Math.max(0.005, frac));
+    };
+
+    const sanitizedIndicators = raw.strategy.indicators.map((ind) => ({
+      ...ind,
+      period: Math.min(500, Math.max(2, Math.round(ind.period || 14))),
+    }));
+
     const mapped = StrategyDefinitionSchema.parse({
       name: raw.strategy.name,
       description: raw.strategy.description,
       assets: raw.strategy.assets.length > 0 ? raw.strategy.assets : [primaryAsset],
       timeframe: params.timeframe ?? raw.strategy.timeframe,
-      indicators: raw.strategy.indicators,
+      indicators: sanitizedIndicators,
       entryConditions: {
         logicalOperator: raw.strategy.entryConditions.logicalOperator,
         rules: raw.strategy.entryConditions.rules.map((r) => ({
@@ -415,8 +514,8 @@ export class OpenAIResponsesIntelligenceProvider implements GirntIntelligencePro
       },
       positionSizing: { mode: "fixed_fraction", fraction: 0.95 },
       maxExposurePct: 1.0,
-      stopLossPct: raw.strategy.stopLossPct,
-      takeProfitPct: raw.strategy.takeProfitPct,
+      stopLossPct: normalizeStopLoss(raw.strategy.stopLossPct),
+      takeProfitPct: normalizeTakeProfit(raw.strategy.takeProfitPct),
       parameterRanges: [],
       riskAssumptions: {
         initialCapital: params.initialCapital ?? 10_000,

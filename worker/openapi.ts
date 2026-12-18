@@ -5,7 +5,19 @@ export function buildOpenApiSpec(baseUrl = "https://girnt.com") {
       title: "Girnt Computational Trading Infrastructure API",
       version: "1.0.0",
       description:
-        "Unified REST API for financial market telemetry, natural-language strategy synthesis, deterministic quantitative backtesting, parameter optimization, Monte Carlo simulation, and onchain USDG compute authorization on Robinhood Chain.",
+        "Unified REST API for financial market telemetry, natural-language strategy synthesis, deterministic quantitative backtesting, parameter optimization, Monte Carlo simulation, onchain $GRNT holder tier verification, and USDG compute authorization on Robinhood Chain (Chain ID 4663).",
+      contact: {
+        name: "Girnt",
+        url: "https://girnt.com",
+      },
+      license: {
+        name: "MIT",
+        url: "https://github.com/GirntCompute/girnt/blob/main/LICENSE",
+      },
+    },
+    externalDocs: {
+      description: "Girnt Open Source Repository & Changelog",
+      url: "https://github.com/GirntCompute/girnt",
     },
     servers: [
       {
@@ -218,6 +230,38 @@ export function buildOpenApiSpec(baseUrl = "https://girnt.com") {
           security: [{ BearerAuth: [] }],
           parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           responses: { "200": { description: "Revocation confirmation" } },
+        },
+      },
+      "/api/v1/token/tier": {
+        get: {
+          summary: "Resolve live onchain $GRNT balance, active holder tier, and daily compute quotas on Robinhood Chain (Chain ID 4663)",
+          tags: ["Token"],
+          parameters: [
+            { name: "address", in: "query", schema: { type: "string" } },
+            { name: "refresh", in: "query", schema: { type: "string", enum: ["1"] } },
+          ],
+          responses: { "200": { description: "Verified wallet holder tier and unlocked compute limits" } },
+        },
+      },
+      "/api/v1/trial/status": {
+        get: {
+          summary: "Check guest single free run availability",
+          tags: ["Research"],
+          responses: { "200": { description: "Guest trial eligibility state" } },
+        },
+      },
+      "/api/v1/mcp": {
+        post: {
+          summary: "Model Context Protocol (JSON-RPC 2.0) 12-tool quantitative endpoint",
+          tags: ["Agents"],
+          responses: { "200": { description: "JSON-RPC 2.0 MCP response" } },
+        },
+      },
+      "/api/v1/status": {
+        get: {
+          summary: "Get live operational health across compute, market feeds, and storage",
+          tags: ["System"],
+          responses: { "200": { description: "System telemetry status" } },
         },
       },
     },

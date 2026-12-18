@@ -37,6 +37,8 @@ export interface WorkerEnv {
 
   ADMIN_WALLET_ALLOWLIST?: string;
   SESSION_SIGNING_SECRET?: string;
+  TOKEN_CA?: string;
+  TEST_MOCK_GRNT_BALANCES?: string;
 
   GPU_ENABLED?: string;
   GPU_POOL_ENABLED?: string;

@@ -4,19 +4,19 @@ import { Play, Sliders } from "lucide-react";
 import type { ParameterRange } from "@girnt/strategy-schema";
 import {
   countValidParameterCombinations,
-  runStrategyOptimization,
   type NormalizedCandle,
   type OptimizationObjective,
   type OptimizationResult,
 } from "@girnt/quant-engine";
 import { AppWorkspaceShell } from "@/components/layout/AppWorkspaceShell";
+import { TierErrorBanner } from "@/components/token/TierErrorBanner";
 import { Button, MetricTile, Panel, StatusBadge } from "@/components/ui/Primitives";
 import { apiFetch } from "@/lib/api";
 import { formatSignedPct } from "@/lib/format";
 import { useWorkspaceStore } from "@/lib/store";
 
 export function OptimizerPage() {
-  const { sessionToken, activeStrategy } = useWorkspaceStore();
+  const { activeStrategy } = useWorkspaceStore();
   const primarySymbol = activeStrategy.assets[0] || "BTC/USD";
 
   const [ranges, setRanges] = useState<ParameterRange[]>(
@@ -57,11 +57,18 @@ export function OptimizerPage() {
   );
 
   const [objective, setObjective] = useState<OptimizationObjective>("oos_robustness");
-  const [maxEvaluations, setMaxEvaluations] = useState(120);
+  const [maxEvaluations, setMaxEvaluations] = useState(36);
   const [maxDrawdownConstraintPct, setMaxDrawdownConstraintPct] = useState(30);
   const [barLimit, setBarLimit] = useState(300);
 
-  const [result, setResult] = useState<OptimizationResult | null>(null);
+  const [result, setResult] = useState<OptimizationResult | null>(() => {
+    try {
+      const saved = typeof window !== "undefined" ? window.localStorage.getItem("girnt_last_opt_v1") : null;
+      return saved ? (JSON.parse(saved) as OptimizationResult) : null;
+    } catch {
+      return null;
+    }
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -101,38 +108,28 @@ export function OptimizerPage() {
     };
 
     try {
-      if (sessionToken) {
-        const res = await apiFetch<{
-          result: { optimization: OptimizationResult };
-        }>("/api/v1/optimizations", {
-          method: "POST",
-          body: JSON.stringify({
-            strategy: strategyWithRanges,
-            symbol: primarySymbol,
-            objective,
-            maxEvaluations,
-            maxDrawdownConstraintPct,
-            limit: barLimit,
-          }),
-        });
-        setResult(res.result.optimization);
-      } else {
-        const candles = candlesQuery.data?.candles;
-        if (!candles || candles.length < 30) {
-          throw new Error(
-            "Insufficient historical bars loaded. Select BTC/USD or ETH/USD or connect Alpaca equity credentials."
-          );
-        }
-        const localOpt = runStrategyOptimization({
+      const loadedCandles = candlesQuery.data?.candles;
+      const res = await apiFetch<{
+        result: { optimization: OptimizationResult };
+      }>("/api/v1/optimizations", {
+        method: "POST",
+        body: JSON.stringify({
           strategy: strategyWithRanges,
-          candles,
-          assetType: primarySymbol.includes("/") ? "crypto" : "equity",
+          symbol: primarySymbol,
           objective,
           maxEvaluations,
-          executionTimeLimitMs: 12_000,
           maxDrawdownConstraintPct,
-        });
-        setResult(localOpt);
+          limit: barLimit,
+          candles: loadedCandles && loadedCandles.length >= 45 ? loadedCandles : undefined,
+        }),
+      });
+      setResult(res.result.optimization);
+      try {
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem("girnt_last_opt_v1", JSON.stringify(res.result.optimization));
+        }
+      } catch {
+        /* ignore */
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Optimization run failed.");
@@ -277,11 +274,7 @@ export function OptimizerPage() {
                 </span>
               </Button>
 
-              {error && (
-                <div className="p-2.5 bg-[#DC2626]/10 border border-[#DC2626]/30 rounded-[3px] text-xs text-[#DC2626]">
-                  {error}
-                </div>
-              )}
+              <TierErrorBanner message={error} />
             </div>
           </Panel>
         </div>

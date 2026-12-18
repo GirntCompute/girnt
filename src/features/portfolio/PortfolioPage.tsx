@@ -1,20 +1,17 @@
 import React, { useState } from "react";
 import { Briefcase, Play, Plus, Trash2 } from "lucide-react";
 import {
-  analyzeHypotheticalPortfolio,
   type EquityPoint,
-  type NormalizedCandle,
   type PortfolioAnalysisResult,
 } from "@girnt/quant-engine";
 import { AppWorkspaceShell } from "@/components/layout/AppWorkspaceShell";
+import { TierErrorBanner } from "@/components/token/TierErrorBanner";
 import { EquityCurveChart } from "@/components/charts/EquityCurveChart";
 import { Button, MetricTile, Panel, StatusBadge } from "@/components/ui/Primitives";
 import { apiFetch } from "@/lib/api";
 import { formatCurrency, formatSignedPct } from "@/lib/format";
-import { useWorkspaceStore } from "@/lib/store";
 
 export function PortfolioPage() {
-  const { sessionToken } = useWorkspaceStore();
 
   const [allocations, setAllocations] = useState([
     { symbol: "BTC/USD", weight: 0.45 },
@@ -24,7 +21,14 @@ export function PortfolioPage() {
   const [initialCapital, setInitialCapital] = useState(25_000);
   const [benchmarkSymbol, setBenchmarkSymbol] = useState("BTC/USD");
 
-  const [analysis, setAnalysis] = useState<PortfolioAnalysisResult | null>(null);
+  const [analysis, setAnalysis] = useState<PortfolioAnalysisResult | null>(() => {
+    try {
+      const saved = typeof window !== "undefined" ? window.localStorage.getItem("girnt_last_pf_v1") : null;
+      return saved ? (JSON.parse(saved) as PortfolioAnalysisResult) : null;
+    } catch {
+      return null;
+    }
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,46 +36,23 @@ export function PortfolioPage() {
     setBusy(true);
     setError(null);
     try {
-      if (sessionToken) {
-        const res = await apiFetch<{
-          result: { portfolio: PortfolioAnalysisResult };
-        }>("/api/v1/portfolio/analyze", {
-          method: "POST",
-          body: JSON.stringify({
-            allocations,
-            initialCapital,
-            benchmarkSymbol,
-          }),
-        });
-        setAnalysis(res.result.portfolio);
-      } else {
-        const loadedAllocations = await Promise.all(
-          allocations.map(async (h) => {
-            const resp = await apiFetch<{ candles: NormalizedCandle[] }>(
-              `/api/v1/markets/${encodeURIComponent(h.symbol)}/candles?timeframe=1d&limit=252`
-            );
-            return {
-              symbol: h.symbol,
-              weight: h.weight,
-              assetType: (h.symbol.includes("/") ? "crypto" : "equity") as
-                | "crypto"
-                | "equity"
-                | "etf"
-                | "stock_token",
-              candles: resp.candles,
-            };
-          })
-        );
-        const benchResp = await apiFetch<{ candles: NormalizedCandle[] }>(
-          `/api/v1/markets/${encodeURIComponent(benchmarkSymbol)}/candles?timeframe=1d&limit=252`
-        );
-        const localRes = analyzeHypotheticalPortfolio({
-          allocations: loadedAllocations,
+      const res = await apiFetch<{
+        result: { portfolio: PortfolioAnalysisResult };
+      }>("/api/v1/portfolio/analyze", {
+        method: "POST",
+        body: JSON.stringify({
+          allocations,
           initialCapital,
           benchmarkSymbol,
-          benchmarkCandles: benchResp.candles,
-        });
-        setAnalysis(localRes);
+        }),
+      });
+      setAnalysis(res.result.portfolio);
+      try {
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem("girnt_last_pf_v1", JSON.stringify(res.result.portfolio));
+        }
+      } catch {
+        /* ignore */
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Portfolio analysis failed.");
@@ -217,11 +198,7 @@ export function PortfolioPage() {
                 <span>{busy ? "Computing Covariance..." : "Analyze Portfolio Risk"}</span>
               </Button>
 
-              {error && (
-                <div className="p-2.5 bg-[#DC2626]/10 border border-[#DC2626]/30 rounded-[3px] text-xs text-[#DC2626]">
-                  {error}
-                </div>
-              )}
+              <TierErrorBanner message={error} />
             </div>
           </Panel>
         </div>

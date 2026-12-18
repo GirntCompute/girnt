@@ -2,15 +2,14 @@ import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, Play, Plus, Trash2 } from "lucide-react";
 import {
-  runMonteCarloSimulation,
   type MonteCarloResult,
   type NormalizedCandle,
 } from "@girnt/quant-engine";
 import { AppWorkspaceShell } from "@/components/layout/AppWorkspaceShell";
+import { TierErrorBanner } from "@/components/token/TierErrorBanner";
 import { Button, MetricTile, Panel, StatusBadge } from "@/components/ui/Primitives";
 import { apiFetch } from "@/lib/api";
 import { formatCurrency, formatSignedPct } from "@/lib/format";
-import { useWorkspaceStore } from "@/lib/store";
 
 interface AssetWeightRow {
   symbol: string;
@@ -18,7 +17,6 @@ interface AssetWeightRow {
 }
 
 export function SimulationPage() {
-  const { sessionToken } = useWorkspaceStore();
 
   const [allocations, setAllocations] = useState<AssetWeightRow[]>([
     { symbol: "BTC/USD", weight: 0.6 },
@@ -26,11 +24,18 @@ export function SimulationPage() {
   ]);
   const [initialCapital, setInitialCapital] = useState(10_000);
   const [horizonDays, setHorizonDays] = useState(90);
-  const [numPaths, setNumPaths] = useState(2_500);
+  const [numPaths, setNumPaths] = useState(1_000);
   const [seed, setSeed] = useState(42);
   const [includeStress, setIncludeStress] = useState(true);
 
-  const [result, setResult] = useState<MonteCarloResult | null>(null);
+  const [result, setResult] = useState<MonteCarloResult | null>(() => {
+    try {
+      const saved = typeof window !== "undefined" ? window.localStorage.getItem("girnt_last_sim_v1") : null;
+      return saved ? (JSON.parse(saved) as MonteCarloResult) : null;
+    } catch {
+      return null;
+    }
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -56,47 +61,37 @@ export function SimulationPage() {
     setBusy(true);
     setError(null);
     try {
-      if (sessionToken) {
-        const res = await apiFetch<{
-          result: { simulation: MonteCarloResult };
-        }>("/api/v1/simulations", {
-          method: "POST",
-          body: JSON.stringify({
-            assets: allocations,
-            initialCapital,
-            horizonDays,
-            numPaths,
-            seed,
-            includeStressScenarios: includeStress,
-          }),
-        });
-        setResult(res.result.simulation);
-      } else {
-        const candleMap: Record<string, NormalizedCandle[]> = {
-          "BTC/USD": btcCandlesQuery.data?.candles ?? [],
-          "ETH/USD": ethCandlesQuery.data?.candles ?? [],
-        };
-        for (const a of allocations) {
-          if (!candleMap[a.symbol] || candleMap[a.symbol]!.length < 15) {
-            const resp = await apiFetch<{ candles: NormalizedCandle[] }>(
-              `/api/v1/markets/${encodeURIComponent(a.symbol)}/candles?timeframe=1d&limit=252`
-            );
-            candleMap[a.symbol] = resp.candles;
-          }
-        }
-        const sim = runMonteCarloSimulation({
+      const candleMap: Record<string, NormalizedCandle[]> = {
+        "BTC/USD": btcCandlesQuery.data?.candles ?? [],
+        "ETH/USD": ethCandlesQuery.data?.candles ?? [],
+      };
+      const res = await apiFetch<{
+        result: { simulation: MonteCarloResult };
+      }>("/api/v1/simulations", {
+        method: "POST",
+        body: JSON.stringify({
           assets: allocations.map((a) => ({
             symbol: a.symbol,
             weight: a.weight,
-            candles: candleMap[a.symbol] ?? [],
+            candles:
+              candleMap[a.symbol] && candleMap[a.symbol]!.length >= 15
+                ? candleMap[a.symbol]
+                : undefined,
           })),
           initialCapital,
           horizonDays,
           numPaths,
           seed,
           includeStressScenarios: includeStress,
-        });
-        setResult(sim);
+        }),
+      });
+      setResult(res.result.simulation);
+      try {
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem("girnt_last_sim_v1", JSON.stringify(res.result.simulation));
+        }
+      } catch {
+        /* ignore */
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Monte Carlo simulation failed.");
@@ -260,11 +255,7 @@ export function SimulationPage() {
                 </span>
               </Button>
 
-              {error && (
-                <div className="p-2.5 bg-[#DC2626]/10 border border-[#DC2626]/30 rounded-[3px] text-xs text-[#DC2626]">
-                  {error}
-                </div>
-              )}
+              <TierErrorBanner message={error} />
             </div>
           </Panel>
         </div>

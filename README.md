@@ -2,23 +2,37 @@
 
 **Compute your edge.**
 
-Girnt is computational trading infrastructure for people and autonomous agents. It turns a trading idea into a validated strategy, tests it on real historical candles, and explores risk with deterministic simulation.
+Girnt is computational trading infrastructure for humans and autonomous agents on Robinhood Chain (Chain ID 4663). It turns plain-English or structured trading hypotheses into validated strategy definitions, runs causal next-open historical backtests, executes bounded out-of-sample parameter sweeps, and models multi-asset tail risk with seeded Cholesky Monte Carlo simulations.
 
-Live product: [girnt.com](https://girnt.com) · [@GrintAI](https://x.com/GrintAI)
+- Live product: [https://girnt.com](https://girnt.com)
+- Changelog & Atom feed: [https://girnt.com/changelog](https://girnt.com/changelog) · [https://girnt.com/feed.xml](https://girnt.com/feed.xml)
+- OpenAPI 3.1 & LLM manifest: [https://girnt.com/openapi.json](https://girnt.com/openapi.json) · [https://girnt.com/llms.txt](https://girnt.com/llms.txt)
+- X: [@GrintAI](https://x.com/GrintAI)
 
-## What is in this repository
+## Onchain Identity ($GRNT on Robinhood Chain)
 
-- `packages/strategy-schema`: allowlisted strategy schema, Zod validation, and a stable definition hash
-- `packages/quant-engine`: causal indicators, next-open backtests, chronological splits, bounded optimization, and seeded Monte Carlo
-- `packages/sdk`: typed client and a stdio MCP adapter
-- `src`: React 19 quantitative workspace, Strategy Lab, market browser, and procedural trajectory canvas
-- `worker`: the HTTP API, market data adapters, quote and job orchestration, and the OpenAPI document
-- `contracts`: optional non-custodial USDG payment router
-- `gpu-worker`: optional CUDA worker, disabled until a real GPU provider is connected
-- `supabase/migrations`: Postgres schema and row level security
-- `tests`: engine, API, payment, and interface tests
+- Token: `$GRNT` (`Girnt`)
+- Network: Robinhood Chain Mainnet (`Chain ID 4663`, `eip155:4663`)
+- Contract Address (`CA`): `0x5da02dc452ec690b6f96e14acc84f754c25fd97f`
+- CAIP-10: `eip155:4663:0x5da02dc452ec690b6f96e14acc84f754c25fd97f`
+- Explorer (Verified Source): [https://robinhoodchain.blockscout.com/token/0x5da02dc452ec690b6f96e14acc84f754c25fd97f](https://robinhoodchain.blockscout.com/token/0x5da02dc452ec690b6f96e14acc84f754c25fd97f)
+- Launchpad: [https://ponsfamily.com/launchpad/0x5da02dc452ec690b6f96e14acc84f754c25fd97f](https://ponsfamily.com/launchpad/0x5da02dc452ec690b6f96e14acc84f754c25fd97f)
 
-## Run it locally
+Holding `$GRNT` in a non-custodial EVM wallet unlocks live onchain verified compute tiers (`Observer`, `Researcher`, `Strategist`, `Autonomous Desk`) with up to unlimited daily runs, 5,000 historical bars, 500 grid evaluations, 10,000 Monte Carlo paths, 50 Agent API keys, and 0% CPU and AI surcharge, with zero staking locks.
+
+## Repository Architecture
+
+- `packages/strategy-schema`: Allowlisted strategy AST, Zod validation, and canonical SHA-256 definition hash
+- `packages/quant-engine`: Causal indicators (SMA, EMA, RSI, MACD, Bollinger Bands, Momentum, ATR, Volume), next-open backtests, chronological splits, bounded grid optimization, and seeded Cholesky Monte Carlo
+- `packages/sdk`: Typed TypeScript client and stdio Model Context Protocol adapter
+- `src`: React 19 quantitative workspace, Strategy Lab, market browser, `$GRNT` tier telemetry, and procedural trajectory canvas
+- `worker`: Hono Cloudflare Worker API, live ERC-20 `$GRNT` holder tier verifier (`worker/services/holder-tiers.ts`), guest trial gate (`worker/services/free-trial.ts`), OpenAPI 3.1 spec, Atom feed, and 12-tool MCP endpoint
+- `contracts`: Non-custodial Solidity USDG payment router (`GirntComputePaymentRouter.sol`)
+- `gpu-worker`: Optional CUDA Monte Carlo worker and CPU/GPU parity harness
+- `supabase/migrations`: PostgreSQL schema and Row Level Security policies
+- `tests`: Automated Vitest suites covering quant math, API auth, holder tiers, guest trial limits, USDG payment verification, and React UI
+
+## Local Development
 
 ```bash
 cp .env.example .env
@@ -27,25 +41,19 @@ npm install
 npm run dev
 ```
 
-The app starts at `http://localhost:5173`. Crypto candles and Robinhood Stock Token metadata work without extra keys. Equities, natural language strategy synthesis, wallet QR login, and USDG payments stay off until the matching variables in `.env.example` are set.
+Quality checks and automated tests:
 
 ```bash
 npm run typecheck
+npm run lint
 npm test
 npm run build
 ```
 
-## What it does today
+## Non-Custodial Scope & Disclosures
 
-- Live crypto candles and Robinhood Stock Token references
-- Deterministic backtests, parameter search, and correlated Monte Carlo on CPU
-- Scoped agent API keys, an OpenAPI 3.1 document, and an MCP endpoint
-- Optional USDG settlement on Robinhood Chain, off until payments are enabled
-
-## What it does not do
-
-Girnt does not place brokerage orders, hold customer funds, or run arbitrary user code. GPU acceleration is planned and is not enabled in the default configuration. Historical and simulated results are not financial advice.
+Girnt does not place brokerage orders, custody customer funds, or execute arbitrary untrusted code. Historical backtests and simulated probability distributions are hypothetical mathematical outputs and do not constitute financial advice.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE) and [CHANGELOG.md](CHANGELOG.md).

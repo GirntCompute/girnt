@@ -1,5 +1,9 @@
 import { create } from "zustand";
-import { createStarterStrategy, type StrategyDefinition } from "@girnt/strategy-schema";
+import {
+  StrategyDefinitionSchema,
+  createStarterStrategy,
+  type StrategyDefinition,
+} from "@girnt/strategy-schema";
 
 interface WorkspaceState {
   sessionToken: string | null;
@@ -10,6 +14,7 @@ interface WorkspaceState {
   darkWorkspace: boolean;
   activeStrategy: StrategyDefinition;
   activeStrategyId: string | null;
+  freeRunAvailable: boolean;
 
   setSession: (params: {
     token: string | null;
@@ -21,10 +26,12 @@ interface WorkspaceState {
   clearSession: () => void;
   setDarkWorkspace: (dark: boolean) => void;
   setActiveStrategy: (strategy: StrategyDefinition, strategyId?: string | null) => void;
+  setFreeRunAvailable: (available: boolean) => void;
 }
 
 const STORAGE_TOKEN_KEY = "girnt_auth_token";
 const STORAGE_ADDR_KEY = "girnt_auth_address";
+const STORAGE_STRATEGY_KEY = "girnt_active_strategy_v1";
 
 function readInitialStorage(key: string): string | null {
   try {
@@ -34,6 +41,20 @@ function readInitialStorage(key: string): string | null {
   }
 }
 
+function readInitialStrategy(): StrategyDefinition {
+  try {
+    if (typeof window !== "undefined") {
+      const raw = window.localStorage.getItem(STORAGE_STRATEGY_KEY);
+      if (raw) {
+        return StrategyDefinitionSchema.parse(JSON.parse(raw));
+      }
+    }
+  } catch {
+    /* fallback to starter */
+  }
+  return createStarterStrategy("BTC/USD");
+}
+
 export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   sessionToken: readInitialStorage(STORAGE_TOKEN_KEY),
   authenticatedAddress: readInitialStorage(STORAGE_ADDR_KEY),
@@ -41,8 +62,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   userRole: "user",
   displayName: null,
   darkWorkspace: false,
-  activeStrategy: createStarterStrategy("BTC/USD"),
+  activeStrategy: readInitialStrategy(),
   activeStrategyId: null,
+  freeRunAvailable: true,
 
   setSession: ({ token, address, userId, role = "user", displayName = null }) => {
     try {
@@ -85,6 +107,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
 
   setDarkWorkspace: (dark) => set({ darkWorkspace: dark }),
 
-  setActiveStrategy: (strategy, strategyId = null) =>
-    set({ activeStrategy: strategy, activeStrategyId: strategyId }),
+  setActiveStrategy: (strategy, strategyId = null) => {
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(STORAGE_STRATEGY_KEY, JSON.stringify(strategy));
+      }
+    } catch {
+      /* ignore */
+    }
+    set({ activeStrategy: strategy, activeStrategyId: strategyId });
+  },
+
+  setFreeRunAvailable: (available) => set({ freeRunAvailable: available }),
 }));

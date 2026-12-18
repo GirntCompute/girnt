@@ -19,11 +19,11 @@ import {
   type Timeframe,
 } from "@girnt/strategy-schema";
 import {
-  runBacktest,
   type BacktestResult,
   type NormalizedCandle,
 } from "@girnt/quant-engine";
 import { AppWorkspaceShell } from "@/components/layout/AppWorkspaceShell";
+import { TierErrorBanner } from "@/components/token/TierErrorBanner";
 import { FinancialChart } from "@/components/charts/FinancialChart";
 import { EquityCurveChart } from "@/components/charts/EquityCurveChart";
 import { Button, MetricTile, Panel, StatusBadge } from "@/components/ui/Primitives";
@@ -50,6 +50,7 @@ export function StrategyLabPage({
 }: {
   defaultFocusBacktest?: boolean;
 }) {
+  void defaultFocusBacktest;
   const [searchParams] = useSearchParams();
   const {
     sessionToken,
@@ -64,8 +65,21 @@ export function StrategyLabPage({
   );
   const [barLimit, setBarLimit] = useState(250);
   const [strategyHash, setStrategyHash] = useState<string>("");
-  const [backtestResult, setBacktestResult] = useState<BacktestResult | null>(null);
-  const [aiRationale, setAiRationale] = useState<string | null>(null);
+  const [backtestResult, setBacktestResult] = useState<BacktestResult | null>(() => {
+    try {
+      const saved = typeof window !== "undefined" ? window.localStorage.getItem("girnt_last_bt_v1") : null;
+      return saved ? (JSON.parse(saved) as BacktestResult) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [aiRationale, setAiRationale] = useState<string | null>(() => {
+    try {
+      return typeof window !== "undefined" ? window.localStorage.getItem("girnt_last_rationale_v1") : null;
+    } catch {
+      return null;
+    }
+  });
   const [curveTab, setCurveTab] = useState<"equity" | "drawdown">("equity");
   const [quoteInfo, setQuoteInfo] = useState<{
     id: string;
@@ -98,23 +112,26 @@ export function StrategyLabPage({
     retry: false,
   });
 
-  /* Automatically run initial deterministic preview when defaultFocusBacktest is true */
+  /* Persist latest backtest & rationale across reloads so free run results are retained */
   useEffect(() => {
-    if (
-      defaultFocusBacktest &&
-      !backtestResult &&
-      (candlesQuery.data?.candles.length ?? 0) >= 20
-    ) {
-      runBacktest({
-        strategy: activeStrategy,
-        candles: candlesQuery.data!.candles,
-        assetType: primarySymbol.includes("/") ? "crypto" : "equity",
-        symbol: primarySymbol,
-      })
-        .then(setBacktestResult)
-        .catch(() => {});
+    try {
+      if (backtestResult && typeof window !== "undefined") {
+        window.localStorage.setItem("girnt_last_bt_v1", JSON.stringify(backtestResult));
+      }
+    } catch {
+      /* ignore */
     }
-  }, [activeStrategy, backtestResult, candlesQuery.data, defaultFocusBacktest, primarySymbol]);
+  }, [backtestResult]);
+
+  useEffect(() => {
+    try {
+      if (aiRationale && typeof window !== "undefined") {
+        window.localStorage.setItem("girnt_last_rationale_v1", aiRationale);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [aiRationale]);
 
   function patchStrategy(updater: (draft: StrategyDefinition) => void) {
     const clone = structuredClone(activeStrategy);
@@ -190,44 +207,31 @@ export function StrategyLabPage({
     setErrorMessage(null);
     setStatusMessage(null);
     try {
-      if (sessionToken) {
-        const res = await apiFetch<{
-          job: { id: string };
-          result: { backtest: BacktestResult; explanation?: { summary?: string } | null };
-        }>("/api/v1/backtests", {
-          method: "POST",
-          body: JSON.stringify({
-            strategy: activeStrategy,
-            symbol: primarySymbol,
-            limit: barLimit,
-            includeExplanation: true,
-            quoteId: quoteInfo?.id,
-          }),
-        });
-        setBacktestResult(res.result.backtest);
-        if (res.result.explanation?.summary) {
-          setAiRationale(res.result.explanation.summary);
-        }
-        setStatusMessage(`Recorded Compute Job ${res.job.id.slice(0, 8)} completed.`);
-      } else {
-        /* Anonymous interactive execution on live fetched candles */
-        const candles = candlesQuery.data?.candles;
-        if (!candles || candles.length < 15) {
-          throw new Error(
-            "Historical candles unavailable for this asset. Select BTC/USD or ETH/USD, or configure Alpaca credentials for US equities."
-          );
-        }
-        const localBt = await runBacktest({
+      const loadedCandles = candlesQuery.data?.candles;
+      const res = await apiFetch<{
+        job: { id: string };
+        result: { backtest: BacktestResult; explanation?: { summary?: string } | null };
+        freeTrialConsumed?: boolean;
+      }>("/api/v1/backtests", {
+        method: "POST",
+        body: JSON.stringify({
           strategy: activeStrategy,
-          candles,
-          assetType: primarySymbol.includes("/") ? "crypto" : "equity",
           symbol: primarySymbol,
-        });
-        setBacktestResult(localBt);
-        setStatusMessage(
-          "Executed deterministic backtest locally. Connect and verify your wallet to persist jobs and strategies."
-        );
+          limit: barLimit,
+          candles: loadedCandles && loadedCandles.length >= 20 ? loadedCandles : undefined,
+          includeExplanation: Boolean(sessionToken),
+          quoteId: quoteInfo?.id,
+        }),
+      });
+      setBacktestResult(res.result.backtest);
+      if (res.result.explanation?.summary) {
+        setAiRationale(res.result.explanation.summary);
       }
+      setStatusMessage(
+        res.freeTrialConsumed
+          ? `Free guest run completed (Job ${res.job.id.slice(0, 8)}). Connect your wallet for unlimited runs.`
+          : `Recorded Compute Job ${res.job.id.slice(0, 8)} completed.`
+      );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Backtest failed.");
     } finally {
@@ -672,11 +676,7 @@ export function StrategyLabPage({
                 {statusMessage}
               </div>
             )}
-            {errorMessage && (
-              <div className="mt-3 p-2.5 bg-[#DC2626]/10 border border-[#DC2626]/30 rounded-[3px] text-xs text-[#DC2626]">
-                {errorMessage}
-              </div>
-            )}
+            <TierErrorBanner message={errorMessage} className="mt-3" />
           </Panel>
         </div>
 

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { useAccount } from "wagmi";
 import {
   Activity,
   BarChart3,
@@ -28,6 +29,7 @@ import { GirntWordmark } from "@/components/brand/GirntLogo";
 import { WalletAuthControl } from "@/features/wallet/WalletAuthControl";
 import { apiFetch } from "@/lib/api";
 import { formatUsdgMinor } from "@/lib/format";
+import { formatGrntCompact } from "@/lib/token";
 import { useWorkspaceStore } from "@/lib/store";
 
 interface NavSection {
@@ -90,7 +92,51 @@ export function AppWorkspaceShell({
   const [quickSymbol, setQuickSymbol] = useState("");
   const [notifOpen, setNotifOpen] = useState(false);
 
-  const { sessionToken, userRole, darkWorkspace, setDarkWorkspace } = useWorkspaceStore();
+  const { address: connectedAddress } = useAccount();
+  const {
+    sessionToken,
+    authenticatedAddress,
+    userRole,
+    darkWorkspace,
+    setDarkWorkspace,
+    freeRunAvailable,
+    setFreeRunAvailable,
+  } = useWorkspaceStore();
+
+  const activeWalletAddr = authenticatedAddress || connectedAddress || null;
+
+  useQuery({
+    queryKey: ["guest-trial-status", sessionToken],
+    queryFn: async () => {
+      const data = await apiFetch<{
+        freeRunAvailable: boolean;
+      }>("/api/v1/trial/status");
+      if (typeof data.freeRunAvailable === "boolean") {
+        setFreeRunAvailable(data.freeRunAvailable);
+      }
+      return data;
+    },
+    enabled: !sessionToken,
+    staleTime: 15_000,
+  });
+
+  const holderTierQuery = useQuery({
+    queryKey: ["holder-tier-bar", sessionToken, activeWalletAddr],
+    queryFn: () =>
+      apiFetch<{
+        balanceGrnt: number;
+        tier: { id: string; name: string; discountPct: number };
+        dailyRunsUsed: number;
+        dailyRunsLimit: number | null;
+        dailyRunsRemaining: number | null;
+      }>(
+        activeWalletAddr && !sessionToken
+          ? `/api/v1/token/tier?address=${encodeURIComponent(activeWalletAddr)}`
+          : "/api/v1/token/tier"
+      ),
+    enabled: Boolean(sessionToken || activeWalletAddr),
+    refetchInterval: 20_000,
+  });
 
   const meQuery = useQuery({
     queryKey: ["auth-me-bar", sessionToken],
@@ -278,6 +324,58 @@ export function AppWorkspaceShell({
                 className="w-full h-8 pl-8 pr-2.5 text-xs bg-white text-[#10172B] border border-[#E7EBF3] focus:border-[#2449F5] outline-none rounded-[3px] transition-colors"
               />
             </form>
+
+            {holderTierQuery.data && (sessionToken || activeWalletAddr) ? (
+              <Link
+                to="/app/wallet"
+                className={`hidden sm:inline-flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-mono whitespace-nowrap rounded-[3px] border transition-colors ${
+                  holderTierQuery.data.tier.id === "observer"
+                    ? "bg-[#F4F6FA] text-[#10172B] border-[#D8DEEB] hover:border-[#2449F5]"
+                    : "bg-[#EEF3FF] text-[#2449F5] border-[#C8D6FF] hover:border-[#2449F5]"
+                }`}
+                title="Live onchain $GRNT holder tier & daily compute runs"
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    holderTierQuery.data.tier.id === "observer" ? "bg-[#657187]" : "bg-[#2449F5]"
+                  }`}
+                />
+                <span>{holderTierQuery.data.tier.name}</span>
+                {holderTierQuery.data.balanceGrnt > 0 && (
+                  <span className="opacity-75">
+                    · {formatGrntCompact(holderTierQuery.data.balanceGrnt)}
+                  </span>
+                )}
+                <span className="opacity-70">
+                  ·{" "}
+                  {holderTierQuery.data.dailyRunsRemaining === null
+                    ? "Unlimited"
+                    : `${holderTierQuery.data.dailyRunsRemaining}/${holderTierQuery.data.dailyRunsLimit}`}
+                </span>
+              </Link>
+            ) : !sessionToken ? (
+              <span
+                className={`hidden sm:inline-flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-mono whitespace-nowrap rounded-[3px] border ${
+                  freeRunAvailable
+                    ? "bg-[#EEF3FF] text-[#2449F5] border-[#C8D6FF]"
+                    : "bg-[#F4F6FA] text-[#5B667B] border-[#D8DEEB]"
+                }`}
+                title={
+                  freeRunAvailable
+                    ? "First compute or AI run is free without a wallet"
+                    : "Free guest run used. Connect your wallet for unlimited runs."
+                }
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    freeRunAvailable ? "bg-[#2449F5]" : "bg-[#8A94A8]"
+                  }`}
+                />
+                <span>
+                  {freeRunAvailable ? "1 Free Run" : "Free Run Used"}
+                </span>
+              </span>
+            ) : null}
 
             <Link
               to="/app/wallet"

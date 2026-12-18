@@ -6,6 +6,11 @@ import {
   type ComputeProvider,
 } from "./providers";
 import { ProviderConfigurationError } from "../providers/market-data";
+import { GUEST_TRIAL_USER_ID } from "../services/free-trial";
+import {
+  getWalletHolderStatus,
+  resolveOwnerWalletAddress,
+} from "../services/holder-tiers";
 import {
   ROBINHOOD_MAINNET,
   ROBINHOOD_TESTNET,
@@ -101,9 +106,22 @@ export class ComputeOrchestrator {
     const estimate = provider.estimateCost(params.operation, params.input);
     const inputHash = await hashJobInput(params.operation, params.input);
 
+    const ownerWallet = await resolveOwnerWalletAddress(params.auth, this.repo);
+    const holderStatus = await getWalletHolderStatus({
+      walletAddress: ownerWallet,
+      env: this.env,
+      repo: this.repo,
+    });
+    const appliedDiscountPct =
+      estimate.tier === "gpu_accelerated"
+        ? Math.min(holderStatus.tier.discountPct, 50)
+        : holderStatus.tier.discountPct;
+    const discountMultiplier = Math.max(0, 1 - appliedDiscountPct / 100);
+    const discountedPriceMinorUnits = Math.round(estimate.priceMinorUnits * discountMultiplier);
+
     const chainId = Number(this.env.ROBINHOOD_CHAIN_ID || ROBINHOOD_TESTNET.chainId);
     if (chainId === ROBINHOOD_MAINNET.chainId && this.env.MAINNET_PAYMENTS_ENABLED !== "true") {
-      if (estimate.priceMinorUnits > 0) {
+      if (discountedPriceMinorUnits > 0) {
         throw new ProviderConfigurationError(
           "MAINNET_PAYMENTS_DISABLED",
           "Mainnet USDG payments are disabled until payment and security testing is explicitly signed off."
@@ -124,7 +142,7 @@ export class ComputeOrchestrator {
       operation: params.operation,
       tier: estimate.tier,
       inputHash,
-      priceMinorUnits: estimate.priceMinorUnits,
+      priceMinorUnits: discountedPriceMinorUnits,
       currency: "USDG",
       chainId,
       tokenAddress,
@@ -175,14 +193,31 @@ export class ComputeOrchestrator {
     const estimate = provider.estimateCost(params.operation, params.input);
     const inputHash = await hashJobInput(params.operation, params.input);
 
+    const isGuestTrial = params.auth.userId === GUEST_TRIAL_USER_ID;
+    const ownerWallet = isGuestTrial
+      ? null
+      : await resolveOwnerWalletAddress(params.auth, this.repo);
+    const holderStatus = await getWalletHolderStatus({
+      walletAddress: ownerWallet,
+      env: this.env,
+      repo: this.repo,
+    });
+    const discountPct =
+      estimate.tier === "gpu_accelerated"
+        ? Math.min(holderStatus.tier.discountPct, 50)
+        : holderStatus.tier.discountPct;
+    const effectivePriceMinorUnits = Math.round(
+      estimate.priceMinorUnits * Math.max(0, 1 - discountPct / 100)
+    );
+
     /* 2. API Key budget guardrails */
     if (params.auth.authMethod === "api_key") {
       if (
         params.auth.perJobLimitMinorUnits !== null &&
-        estimate.priceMinorUnits > params.auth.perJobLimitMinorUnits
+        effectivePriceMinorUnits > params.auth.perJobLimitMinorUnits
       ) {
         throw new Error(
-          `BUDGET_EXCEEDED: Estimated cost (${estimate.priceMinorUnits} minor units) exceeds API key per-job limit (${params.auth.perJobLimitMinorUnits}).`
+          `BUDGET_EXCEEDED: Estimated cost (${effectivePriceMinorUnits} minor units) exceeds API key per-job limit (${params.auth.perJobLimitMinorUnits}).`
         );
       }
       if (params.auth.dailyBudgetMinorUnits !== null) {
@@ -190,7 +225,7 @@ export class ComputeOrchestrator {
           params.auth.userId,
           params.auth.apiKeyId
         );
-        if (spentToday + estimate.priceMinorUnits > params.auth.dailyBudgetMinorUnits) {
+        if (spentToday + effectivePriceMinorUnits > params.auth.dailyBudgetMinorUnits) {
           throw new Error(
             `DAILY_BUDGET_EXCEEDED: Daily API key spending limit (${params.auth.dailyBudgetMinorUnits} minor units) reached.`
           );
@@ -221,7 +256,7 @@ export class ComputeOrchestrator {
       }
     }
 
-    if (estimate.priceMinorUnits > 0) {
+    if (effectivePriceMinorUnits > 0 && !isGuestTrial) {
       if (!authorizedQuote) {
         throw new Error(
           "PAYMENT_QUOTE_REQUIRED: Paid compute tier requires a verified quoteId."
@@ -245,7 +280,7 @@ export class ComputeOrchestrator {
       status: "QUEUED",
       input: params.input,
       inputHash,
-      maxAuthorizedMinorUnits: authorizedQuote?.priceMinorUnits ?? estimate.priceMinorUnits,
+      maxAuthorizedMinorUnits: authorizedQuote?.priceMinorUnits ?? effectivePriceMinorUnits,
     });
 
     /* 4. Dispatch via Cloudflare Queue or execute deterministically inline / background */

@@ -7,6 +7,8 @@ import { WagmiProvider } from "wagmi";
 import { RainbowKitProvider } from "@rainbow-me/rainbowkit";
 import { wagmiConfig } from "../src/lib/wagmi";
 import { AppRoutes } from "../src/app/App";
+import { createStarterStrategy } from "@girnt/strategy-schema";
+import { runBacktest } from "@girnt/quant-engine";
 
 const MOCK_CANDLES = Array.from({ length: 65 }, (_, i) => ({
   timestamp: new Date((1_710_000_000 + i * 86_400) * 1000).toISOString(),
@@ -125,6 +127,25 @@ describe("Frontend UI: Landing, Markets, Strategy Lab, Mobile Nav & Provider Err
             },
           }),
           { status: 503, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/backtests")) {
+        const bt = await runBacktest({
+          strategy: createStarterStrategy("BTC/USD"),
+          candles: MOCK_CANDLES,
+          assetType: "crypto",
+          symbol: "BTC/USD",
+        });
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              job: { id: "job_trial_12345678" },
+              result: { backtest: bt },
+              freeTrialConsumed: true,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
         );
       }
       if (url.includes("/api/v1/pricing")) {

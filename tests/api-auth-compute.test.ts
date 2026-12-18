@@ -5,6 +5,7 @@ import { app } from "../worker/app";
 import { processComputeQueueBatch } from "../worker/index";
 import { resetMemoryRepositoryForTests } from "../worker/services/repository";
 import { resetRateLimitsForTests } from "../worker/services/auth";
+import { clearHolderBalanceCacheForTests } from "../worker/services/holder-tiers";
 import type { QueueMessageBody, WorkerEnv } from "../worker/types";
 
 const TEST_ENV: WorkerEnv = {
@@ -13,6 +14,7 @@ const TEST_ENV: WorkerEnv = {
   PAYMENTS_ENABLED: "false",
   MAINNET_PAYMENTS_ENABLED: "false",
   GPU_ENABLED: "false",
+  TEST_MOCK_GRNT_BALANCES: "{}",
 };
 
 const WALLET_A = privateKeyToAccount(
@@ -60,6 +62,7 @@ describe("Worker API: Auth, Owner Isolation, Scoped Agent Keys, Rate Limits & Co
   beforeEach(() => {
     resetMemoryRepositoryForTests();
     resetRateLimitsForTests();
+    clearHolderBalanceCacheForTests();
   });
 
   it("validates malformed payloads and rejects unauthenticated writes", async () => {
@@ -409,5 +412,317 @@ describe("Worker API: Auth, Owner Isolation, Scoped Agent Keys, Rate Limits & Co
       (await cancelRes.json()) as { data: { job: { status: string } } }
     ).data;
     expect(cancelledBody.job.status).toBe("CANCELLED");
+  });
+
+  it("grants exactly 1 free guest run and blocks repeat runs across reloads, cleared cookies, or IP switches until wallet auth", async () => {
+    const syntheticCandles = Array.from({ length: 45 }, (_, i) => ({
+      timestamp: new Date((1_710_000_000 + i * 86_400) * 1000).toISOString(),
+      unixSeconds: 1_710_000_000 + i * 86_400,
+      open: 100 + i,
+      high: 103 + i,
+      low: 98 + i,
+      close: 101 + i,
+      volume: 1200,
+    }));
+
+    /* 1. First unauthenticated guest run succeeds */
+    const firstRun = await app.request(
+      "/api/v1/backtests",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "203.0.113.44",
+          "X-Girnt-Guest-Id": "guest_device_token_alpha_12345",
+        },
+        body: JSON.stringify({
+          strategy: createStarterStrategy("BTC/USD"),
+          symbol: "BTC/USD",
+          candles: syntheticCandles,
+        }),
+      },
+      TEST_ENV
+    );
+    expect(firstRun.status).toBe(200);
+    const setCookie = firstRun.headers.get("Set-Cookie") || "";
+    expect(setCookie).toContain("girnt_trial=");
+    const cookiePair = setCookie.split(";")[0]!;
+
+    /* 2. Page reload / new incognito window (no cookies, new guest header, SAME IP) -> blocked */
+    const sameIpReload = await app.request(
+      "/api/v1/backtests",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "203.0.113.44",
+          "X-Girnt-Guest-Id": "brand_new_incognito_header_99999",
+        },
+        body: JSON.stringify({
+          strategy: createStarterStrategy("BTC/USD"),
+          symbol: "BTC/USD",
+          candles: syntheticCandles,
+        }),
+      },
+      TEST_ENV
+    );
+    expect(sameIpReload.status).toBe(401);
+    const sameIpErr = (await sameIpReload.json()) as { error: { code: string } };
+    expect(sameIpErr.error.code).toBe("FREE_TRIAL_EXHAUSTED");
+
+    /* 3. Different IP / VPN switch, SAME browser cookie -> blocked */
+    const diffIpSameCookie = await app.request(
+      "/api/v1/simulations",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.77",
+          Cookie: cookiePair,
+        },
+        body: JSON.stringify({
+          assets: [{ symbol: "BTC/USD", weight: 1, candles: syntheticCandles }],
+          numPaths: 200,
+        }),
+      },
+      TEST_ENV
+    );
+    expect(diffIpSameCookie.status).toBe(401);
+
+    /* 4. Connecting & signing in with a wallet immediately unlocks unlimited runs */
+    const walletToken = await signInWallet(WALLET_A);
+    const authedRun = await app.request(
+      "/api/v1/backtests",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "203.0.113.44",
+          Authorization: `Bearer ${walletToken}`,
+        },
+        body: JSON.stringify({
+          strategy: createStarterStrategy("BTC/USD"),
+          symbol: "BTC/USD",
+          candles: syntheticCandles,
+        }),
+      },
+      TEST_ENV
+    );
+    expect(authedRun.status).toBe(200);
+  });
+
+  it("enforces onchain $GRNT holder tiers: ceilings, daily run quotas, API key limits, and compute quote discounts", async () => {
+    const syntheticCandles = Array.from({ length: 45 }, (_, i) => ({
+      timestamp: new Date((1_710_000_000 + i * 86_400) * 1000).toISOString(),
+      unixSeconds: 1_710_000_000 + i * 86_400,
+      open: 100 + i,
+      high: 103 + i,
+      low: 98 + i,
+      close: 101 + i,
+      volume: 1200,
+    }));
+
+    /* Wallet A starts as Observer (0 GRNT) */
+    const tokenA = await signInWallet(WALLET_A);
+
+    /* 1. Observer (0 GRNT) cannot run 2,500 Monte Carlo paths (ceiling is 1,000) */
+    const highPathsBlocked = await app.request(
+      "/api/v1/simulations",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokenA}`,
+        },
+        body: JSON.stringify({
+          assets: [{ symbol: "BTC/USD", weight: 1, candles: syntheticCandles }],
+          numPaths: 2_500,
+        }),
+      },
+      TEST_ENV
+    );
+    expect(highPathsBlocked.status).toBe(403);
+    const blockedJson = (await highPathsBlocked.json()) as { error: { code: string } };
+    expect(blockedJson.error.code).toBe("TIER_UPGRADE_REQUIRED");
+
+    /* 2. Observer gets 5 daily runs, then 6th is blocked with TIER_DAILY_LIMIT_REACHED */
+    for (let i = 0; i < 5; i++) {
+      const okRun = await app.request(
+        "/api/v1/simulations",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${tokenA}`,
+          },
+          body: JSON.stringify({
+            assets: [{ symbol: "BTC/USD", weight: 1, candles: syntheticCandles }],
+            numPaths: 500,
+          }),
+        },
+        TEST_ENV
+      );
+      expect(okRun.status).toBe(200);
+    }
+
+    const sixthRun = await app.request(
+      "/api/v1/simulations",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokenA}`,
+        },
+        body: JSON.stringify({
+          assets: [{ symbol: "BTC/USD", weight: 1, candles: syntheticCandles }],
+          numPaths: 500,
+        }),
+      },
+      TEST_ENV
+    );
+    expect(sixthRun.status).toBe(403);
+    const sixthJson = (await sixthRun.json()) as { error: { code: string } };
+    expect(sixthJson.error.code).toBe("TIER_DAILY_LIMIT_REACHED");
+
+    /* 3. Observer baseline compute quote vs Strategist (1.2M GRNT -> 50% discount) vs Autonomous Desk (5.5M GRNT -> 100% CPU discount) */
+    const paymentsTestEnv: WorkerEnv = { ...TEST_ENV, PAYMENTS_ENABLED: "true" };
+    const baseQuoteRes = await app.request(
+      "/api/v1/compute/quote",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokenA}`,
+        },
+        body: JSON.stringify({
+          operation: "simulate",
+          input: { numPaths: 5_000 },
+        }),
+      },
+      paymentsTestEnv
+    );
+    expect(baseQuoteRes.status).toBe(200);
+    const baseAmount = (
+      (await baseQuoteRes.json()) as { data: { quote: { priceMinorUnits: number } } }
+    ).data.quote.priceMinorUnits;
+    expect(baseAmount).toBeGreaterThan(0);
+
+    /* Observer allows max 2 active Agent API keys; 3rd is blocked with TIER_UPGRADE_REQUIRED */
+    for (let k = 1; k <= 2; k++) {
+      const keyRes = await app.request(
+        "/api/v1/api-keys",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${tokenA}`,
+          },
+          body: JSON.stringify({ name: `Observer Key ${k}` }),
+        },
+        TEST_ENV
+      );
+      expect(keyRes.status).toBe(201);
+    }
+    const thirdKeyRes = await app.request(
+      "/api/v1/api-keys",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokenA}`,
+        },
+        body: JSON.stringify({ name: "Observer Key 3" }),
+      },
+      TEST_ENV
+    );
+    expect(thirdKeyRes.status).toBe(403);
+
+    const holderMockJson = JSON.stringify({
+      [WALLET_A.address.toLowerCase()]: 1_200_000,
+      [WALLET_B.address.toLowerCase()]: 5_500_000,
+    });
+    const strategistFreeEnv: WorkerEnv = {
+      ...TEST_ENV,
+      TEST_MOCK_GRNT_BALANCES: holderMockJson,
+    };
+    const strategistEnv: WorkerEnv = {
+      ...TEST_ENV,
+      PAYMENTS_ENABLED: "true",
+      TEST_MOCK_GRNT_BALANCES: holderMockJson,
+    };
+
+    /* Wallet A now holds 1.2M GRNT -> Strategist: 6th daily run & 5,000 paths succeed, 50% quote discount */
+    const strategistRun = await app.request(
+      "/api/v1/simulations",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokenA}`,
+        },
+        body: JSON.stringify({
+          assets: [{ symbol: "BTC/USD", weight: 1, candles: syntheticCandles }],
+          numPaths: 5_000,
+        }),
+      },
+      strategistFreeEnv
+    );
+    expect(strategistRun.status).toBe(200);
+
+    const strategistQuoteRes = await app.request(
+      "/api/v1/compute/quote",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokenA}`,
+        },
+        body: JSON.stringify({
+          operation: "simulate",
+          input: { numPaths: 5_000 },
+        }),
+      },
+      strategistEnv
+    );
+    const strategistAmount = (
+      (await strategistQuoteRes.json()) as { data: { quote: { priceMinorUnits: number } } }
+    ).data.quote.priceMinorUnits;
+    expect(strategistAmount).toBe(Math.round(baseAmount * 0.5));
+
+    /* Wallet B holds 5.5M GRNT -> Autonomous Desk: Unlimited daily runs & 100% CPU quote discount (0 minor units) */
+    const tokenB = await signInWallet(WALLET_B);
+    const tierCheckB = await app.request(
+      "/api/v1/token/tier",
+      { headers: { Authorization: `Bearer ${tokenB}` } },
+      strategistEnv
+    );
+    const tierDataB = (
+      (await tierCheckB.json()) as {
+        data: { tier: { id: string; discountPct: number }; dailyRunsLimit: number | null };
+      }
+    ).data;
+    expect(tierDataB.tier.id).toBe("autonomous_desk");
+    expect(tierDataB.tier.discountPct).toBe(100);
+    expect(tierDataB.dailyRunsLimit).toBeNull();
+
+    const deskQuoteRes = await app.request(
+      "/api/v1/compute/quote",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokenB}`,
+        },
+        body: JSON.stringify({
+          operation: "simulate",
+          input: { numPaths: 5_000 },
+        }),
+      },
+      strategistEnv
+    );
+    const deskAmount = (
+      (await deskQuoteRes.json()) as { data: { quote: { priceMinorUnits: number } } }
+    ).data.quote.priceMinorUnits;
+    expect(deskAmount).toBe(0);
   });
 });

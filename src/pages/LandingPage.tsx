@@ -6,6 +6,7 @@ import { createStarterStrategy } from "@girnt/strategy-schema";
 import { executeBacktestSlice, type NormalizedCandle } from "@girnt/quant-engine";
 import { TrajectoryHeroCanvas } from "@/components/landing/TrajectoryHeroCanvas";
 import { PublicFooter, PublicNavbar } from "@/components/layout/PublicShell";
+import { HeroTokenSlot } from "@/components/token/TokenContractBar";
 import { EquityCurveChart } from "@/components/charts/EquityCurveChart";
 import { GIRNT_MARK_PATH } from "@/components/brand/GirntLogo";
 import { DecodeText, Reveal, SectionIndex, StatusDot } from "@/components/ui/Editorial";
@@ -317,6 +318,10 @@ export function LandingPage() {
                   <span>Connect your agent</span>
                   <ArrowUpRight className="w-3.5 h-3.5 text-[#91D5FF] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                 </Link>
+              </div>
+
+              <div className="g-fade-up" style={{ animationDelay: "1450ms" }}>
+                <HeroTokenSlot />
               </div>
             </div>
 

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Check, Copy, KeyRound, Plus, Trash2 } from "lucide-react";
 import { AppWorkspaceShell } from "@/components/layout/AppWorkspaceShell";
+import { TierErrorBanner } from "@/components/token/TierErrorBanner";
 import { Button, Panel, StatusBadge } from "@/components/ui/Primitives";
 import { apiFetch } from "@/lib/api";
 import { formatUsdgMinor, formatUtcShort } from "@/lib/format";
@@ -139,11 +140,7 @@ export function AgentsWorkspacePage() {
         </Panel>
       ) : (
         <div className="space-y-6">
-          {error && (
-            <div className="p-3 bg-[#DC2626]/10 border border-[#DC2626]/30 rounded-[3px] text-xs text-[#DC2626]">
-              {error}
-            </div>
-          )}
+          <TierErrorBanner message={error} />
 
           {issuedSecretOnce && (
             <div className="p-4 bg-[#061525] text-[#F4F8FF] border border-[#2449F5] rounded-[4px] space-y-2">

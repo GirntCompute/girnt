@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useAccount,
@@ -22,6 +23,7 @@ import {
 } from "@/lib/chains";
 import { apiFetch } from "@/lib/api";
 import { formatUsdgMinor, formatUtcShort, truncateAddress } from "@/lib/format";
+import { getBuyOnPonsUrl, TOKEN_TICKER, type HolderTierSpec } from "@/lib/token";
 import { useWorkspaceStore } from "@/lib/store";
 
 export function WalletPage() {
@@ -96,6 +98,42 @@ export function WalletPage() {
       }>("/api/v1/agents"),
     enabled: Boolean(sessionToken),
   });
+
+  const [refreshingTier, setRefreshingTier] = useState(false);
+  const holderTierQuery = useQuery({
+    queryKey: ["wallet-holder-tier", sessionToken, address],
+    queryFn: () =>
+      apiFetch<{
+        balanceGrnt: number;
+        balanceFormatted: string;
+        tier: HolderTierSpec;
+        nextTier: { id: string; name: string; minTokens: number; tokensNeeded: number } | null;
+        dailyRunsUsed: number;
+        dailyRunsLimit: number | null;
+        dailyRunsRemaining: number | null;
+      }>(
+        address
+          ? `/api/v1/token/tier?address=${encodeURIComponent(address)}`
+          : "/api/v1/token/tier"
+      ),
+    enabled: Boolean(address || sessionToken),
+  });
+
+  async function handleRefreshTier() {
+    if (!address && !sessionToken) return;
+    setRefreshingTier(true);
+    try {
+      const fresh = await apiFetch(
+        address
+          ? `/api/v1/token/tier?address=${encodeURIComponent(address)}&refresh=1`
+          : "/api/v1/token/tier?refresh=1"
+      );
+      queryClient.setQueryData(["wallet-holder-tier", sessionToken, address], fresh);
+      queryClient.invalidateQueries({ queryKey: ["holder-tier-bar"] });
+    } finally {
+      setRefreshingTier(false);
+    }
+  }
 
   const explorerBase =
     chainId === robinhoodChainMainnet.id
@@ -256,6 +294,125 @@ export function WalletPage() {
                 tone="cobalt"
               />
             </div>
+
+            {/* $GRNT Onchain Holder Tier & Quotas */}
+            {holderTierQuery.data && (
+              <Panel
+                title={`${TOKEN_TICKER} Holder Tier & Compute Quotas`}
+                rightSlot={
+                  <StatusBadge
+                    label={`${holderTierQuery.data.tier.name.toUpperCase()} TIER`}
+                    tone={holderTierQuery.data.tier.id === "observer" ? "neutral" : "cobalt"}
+                  />
+                }
+              >
+                <div className="space-y-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <div className="text-[11px] font-mono text-[#657187]">
+                        VERIFIED ONCHAIN BALANCE (ROBINHOOD CHAIN 4663)
+                      </div>
+                      <div className="mt-1 text-2xl font-light tracking-[-0.02em] text-[#10172B]">
+                        {holderTierQuery.data.balanceFormatted}
+                      </div>
+                      <div className="mt-1 text-[#657187]">
+                        {holderTierQuery.data.nextTier
+                          ? `Hold ${holderTierQuery.data.nextTier.tokensNeeded.toLocaleString("en-US")} more GRNT to unlock ${holderTierQuery.data.nextTier.name} (${holderTierQuery.data.nextTier.minTokens.toLocaleString("en-US")} GRNT).`
+                          : "Top Autonomous Desk tier active. Maximum compute ceilings unlocked."}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={handleRefreshTier}
+                        disabled={refreshingTier}
+                      >
+                        <span>{refreshingTier ? "Refreshing..." : "Refresh Balance"}</span>
+                      </Button>
+                      <Link
+                        to="/token"
+                        className="inline-flex items-center h-8 px-3 border border-[#D8DEEB] rounded-[3px] font-mono text-[#10172B] hover:border-[#2449F5]"
+                      >
+                        Compare Tiers
+                      </Link>
+                      {getBuyOnPonsUrl() && (
+                        <a
+                          href={getBuyOnPonsUrl()}
+                          target="_blank"
+                          rel="noopener"
+                          className="inline-flex items-center gap-1.5 h-8 px-3.5 bg-[#2449F5] hover:bg-[#1D3DE0] text-[#F4F8FF] rounded-[3px] font-medium"
+                        >
+                          <span>Buy {TOKEN_TICKER} on Pons</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  {holderTierQuery.data.nextTier && (
+                    <div className="w-full h-1.5 bg-[#EEF1F7] rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-[#2449F5] transition-all"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.max(
+                              3,
+                              (holderTierQuery.data.balanceGrnt /
+                                holderTierQuery.data.nextTier.minTokens) *
+                                100
+                            )
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 pt-2">
+                    <div className="p-2.5 bg-[#F8FAFE] border border-[#E7EBF3] rounded-[3px]">
+                      <div className="text-[10px] font-mono text-[#657187]">DAILY RUNS</div>
+                      <div className="mt-1 font-mono font-medium text-[#10172B]">
+                        {holderTierQuery.data.dailyRunsLimit === null
+                          ? `${holderTierQuery.data.dailyRunsUsed} / Unlimited`
+                          : `${holderTierQuery.data.dailyRunsUsed} / ${holderTierQuery.data.dailyRunsLimit}`}
+                      </div>
+                    </div>
+                    <div className="p-2.5 bg-[#F8FAFE] border border-[#E7EBF3] rounded-[3px]">
+                      <div className="text-[10px] font-mono text-[#657187]">MAX BARS</div>
+                      <div className="mt-1 font-mono font-medium text-[#10172B]">
+                        {holderTierQuery.data.tier.maxBarsLabel}
+                      </div>
+                    </div>
+                    <div className="p-2.5 bg-[#F8FAFE] border border-[#E7EBF3] rounded-[3px]">
+                      <div className="text-[10px] font-mono text-[#657187]">OPTIMIZER GRID</div>
+                      <div className="mt-1 font-mono font-medium text-[#10172B]">
+                        {holderTierQuery.data.tier.maxEvalsLabel}
+                      </div>
+                    </div>
+                    <div className="p-2.5 bg-[#F8FAFE] border border-[#E7EBF3] rounded-[3px]">
+                      <div className="text-[10px] font-mono text-[#657187]">MONTE CARLO</div>
+                      <div className="mt-1 font-mono font-medium text-[#10172B]">
+                        {holderTierQuery.data.tier.maxPathsLabel}
+                      </div>
+                    </div>
+                    <div className="p-2.5 bg-[#F8FAFE] border border-[#E7EBF3] rounded-[3px]">
+                      <div className="text-[10px] font-mono text-[#657187]">QUOTE DISCOUNT</div>
+                      <div className="mt-1 font-mono font-medium text-[#2449F5]">
+                        {holderTierQuery.data.tier.discountPct}%
+                      </div>
+                    </div>
+                    <div className="p-2.5 bg-[#F8FAFE] border border-[#E7EBF3] rounded-[3px]">
+                      <div className="text-[10px] font-mono text-[#657187]">AGENT KEYS</div>
+                      <div className="mt-1 font-mono font-medium text-[#10172B]">
+                        {holderTierQuery.data.tier.maxApiKeys} active
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </Panel>
+            )}
 
             {/* Controls Bar */}
             <Panel title="Wallet & Network Controls">

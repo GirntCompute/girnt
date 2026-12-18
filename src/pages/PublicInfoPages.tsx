@@ -6,6 +6,7 @@ import { PublicShell } from "@/components/layout/PublicShell";
 import { MetricTile, Panel, StatusBadge } from "@/components/ui/Primitives";
 import { apiFetch } from "@/lib/api";
 import { formatUsdgMinor, formatUtcShort } from "@/lib/format";
+import { GIRNT_RELEASES } from "@/lib/releases";
 
 export function ComputeInfrastructurePage() {
   const explorerQuery = useQuery({
@@ -522,17 +523,67 @@ export function StaticLegalOrChangelogPage({
 }: {
   kind: "changelog" | "terms" | "privacy" | "risk";
 }) {
+  if (kind === "changelog") {
+    return (
+      <PublicShell>
+        <div className="max-w-[920px] mx-auto px-5 sm:px-8 py-12 space-y-6">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <div className="text-[12px] font-mono text-[#8A94A8]">Release History</div>
+              <h1 className="mt-4 text-[clamp(36px,4.4vw,60px)] font-light leading-[1.02] tracking-[-0.045em]">
+                Changelog
+              </h1>
+            </div>
+            <div className="flex items-center gap-2 text-xs font-mono">
+              <a
+                href="/feed.xml"
+                className="h-8 px-3 border border-[#D8DEEB] bg-white hover:border-[#2449F5] rounded-[3px] inline-flex items-center text-[#10172B]"
+              >
+                Atom Feed (/feed.xml)
+              </a>
+              <a
+                href="https://github.com/GirntCompute/girnt/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="h-8 px-3 bg-[#2449F5] hover:bg-[#1D3DE0] text-[#F4F8FF] rounded-[3px] inline-flex items-center"
+              >
+                GitHub Releases
+              </a>
+            </div>
+          </div>
+
+          {GIRNT_RELEASES.map((rel) => (
+            <article key={rel.tag} id={rel.tag}>
+              <Panel
+                title={`${rel.date} · ${rel.tag} · ${rel.title}`}
+                rightSlot={
+                  <a
+                    href={rel.githubUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11px] font-mono text-[#2449F5] hover:underline"
+                  >
+                    {rel.tag} on GitHub
+                  </a>
+                }
+              >
+                <div className="space-y-3 text-sm text-[#657187] leading-relaxed">
+                  <p className="text-[#10172B]">{rel.summary}</p>
+                  <ul className="space-y-1.5 list-disc pl-5 text-xs sm:text-sm">
+                    {rel.highlights.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              </Panel>
+            </article>
+          ))}
+        </div>
+      </PublicShell>
+    );
+  }
+
   const content = {
-    changelog: {
-      eyebrow: "Release History",
-      title: "Changelog",
-      sections: [
-        {
-          h: "v0.1.0 · Initial Computational Trading Infrastructure Release",
-          p: "Launched deterministic TypeScript quantitative engine (SMA, EMA, RSI, MACD, Bollinger Bands, Momentum, ATR, Volume), Strategy Lab with Zod schema hashing, out-of-sample Parameter Optimizer, seeded Cholesky Monte Carlo Simulator, Portfolio Lab, Alpaca Crypto + Robinhood Stock Token market feeds, non-custodial EVM wallet authentication, Robinhood Chain USDG quote/payment verification, and scoped Agent REST + MCP APIs.",
-        },
-      ],
-    },
     terms: {
       eyebrow: "Legal",
       title: "Terms of Use",
