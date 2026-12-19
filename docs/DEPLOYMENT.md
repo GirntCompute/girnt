@@ -20,7 +20,7 @@ This creates all 20 tables (`profiles`, `wallets`, `wallet_auth_nonces`, `market
 
 ## 3. Web3 Wallet Authentication Settings
 
-1. Set a strong random 32+ byte `SESSION_HMAC_SECRET` in Cloudflare Worker secrets.
+1. Set a strong random 32+ byte `SESSION_SIGNING_SECRET` in Cloudflare Worker secrets.
 2. Configure allowed authentication origins (`VITE_APP_URL`) so signed EIP-191 / SIWE wallet challenges bind strictly to your deployment domain, nonce, and chain ID.
 3. Optional: Enable native Supabase Web3 Ethereum auth in the Supabase dashboard under Authentication Providers if direct client-to-Supabase JWT exchange is also desired alongside Worker session verification.
 
@@ -49,7 +49,7 @@ Store your OpenAI Responses API key as a Cloudflare Secret:
 npx wrangler secret put OPENAI_API_KEY
 ```
 
-Default model configuration in `wrangler.jsonc` uses `gpt-4o-mini` with `OPENAI_MAX_OUTPUT_TOKENS=4096`. When `OPENAI_API_KEY` is absent, Girnt Intelligence endpoints return an explicit `OPENAI_NOT_CONFIGURED` error and never fabricate model output.
+Default model configuration in `wrangler.jsonc` uses `gpt-4.1-mini` with `OPENAI_MAX_OUTPUT_TOKENS=2400`. When `OPENAI_API_KEY` is absent, Girnt Intelligence endpoints return an explicit `OPENAI_NOT_CONFIGURED` error and never fabricate model output.
 
 ## 6. Alpaca Market Data Credentials
 

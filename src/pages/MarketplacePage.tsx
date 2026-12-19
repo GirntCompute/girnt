@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight,
@@ -11,6 +11,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Trophy,
   Upload,
   X,
 } from "lucide-react";
@@ -24,6 +25,7 @@ import {
   type Timeframe,
 } from "@girnt/strategy-schema";
 import type { BacktestResult } from "@girnt/quant-engine";
+import { OverfitCheckCard } from "@/features/strategies/OverfitCheckCard";
 import { PublicShell } from "@/components/layout/PublicShell";
 import { EquityCurveChart } from "@/components/charts/EquityCurveChart";
 import { TierErrorBanner } from "@/components/token/TierErrorBanner";
@@ -33,6 +35,7 @@ import { apiFetch, trackProductEvent } from "@/lib/api";
 import { formatSignedPct } from "@/lib/format";
 import { useWorkspaceStore } from "@/lib/store";
 import { TOKEN_CA, getBuyOnPonsUrl } from "@/lib/token";
+import { STRATEGY_CUP, resolveCupPhase } from "@/lib/cup";
 
 interface VerifiedMetricsSnapshot {
   symbol: string;
@@ -164,7 +167,12 @@ export function MarketplacePage() {
   } | null>(null);
 
   /* Publish Modal State */
-  const [publishOpen, setPublishOpen] = useState(false);
+  const [searchParams] = useSearchParams();
+  const [publishOpen, setPublishOpen] = useState(() => searchParams.get("publish") === "1");
+  const cupEntriesOpen = resolveCupPhase() === "entries_open";
+  const cupEligibleTimeframe = (STRATEGY_CUP.timeframes as readonly string[]).includes(
+    activeStrategy.timeframe
+  );
   const [pubRegime, setPubRegime] = useState<MarketplaceRegime>("stock_token_alpha");
   const [pubAssetClass, setPubAssetClass] = useState<MarketplaceAssetClass>("stock_token");
   const [pubSymbolsCsv, setPubSymbolsCsv] = useState("NVDA, HOOD, TSLA, AMD");
@@ -356,6 +364,29 @@ export function MarketplacePage() {
             </Button>
           </div>
         </div>
+
+        {resolveCupPhase() !== "final" && (
+          <Link
+            to="/marketplace/cup"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 rounded-[6px] bg-[#061525] text-[#F4F8FF] border border-[#2449F5]/40 hover:border-[#91D5FF]/60 transition-colors"
+          >
+            <span className="flex items-center gap-3">
+              <Trophy className="w-4 h-4 text-[#91D5FF] shrink-0" />
+              <span className="text-[14px]">
+                <span className="font-medium">Girnt Strategy Cup #1.</span>{" "}
+                <span className="text-[#A9B8CC]">
+                  {cupEntriesOpen
+                    ? "Publish a 1h or 4h strategy by Sun Dec 27, 23:59 UTC. One live week, best return wins the prize pool."
+                    : "Live paper trading week in progress. See the leaderboard."}
+                </span>
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-mono text-[#91D5FF] shrink-0">
+              {cupEntriesOpen ? "Rules & entries" : "Leaderboard"}
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </span>
+          </Link>
+        )}
 
         {/* Telemetry & Token Bar */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -848,6 +879,7 @@ export function MarketplacePage() {
                   </div>
 
                   {/* Out-of-Sample Split Breakdown */}
+                  <OverfitCheckCard backtest={btResponse.backtest} />
                   <div className="border border-[#E4E9F2] rounded-[3px] overflow-hidden">
                     <table className="w-full text-left text-xs font-mono">
                       <thead className="bg-[#F5F7FC] text-[#657187] border-b border-[#E4E9F2]">
@@ -927,6 +959,31 @@ export function MarketplacePage() {
             <p className="text-xs text-[#657187] leading-relaxed">
               Girnt automatically verifies your active Strategy Lab schema ({activeStrategy.name}) on 250 live historical bars, computes its SHA-256 hash and Held-Out OOS return, and stamps your verified $GRNT holder tier badge.
             </p>
+
+            {cupEntriesOpen && (
+              <div
+                className={`p-3 rounded-[3px] text-xs border ${
+                  cupEligibleTimeframe
+                    ? "bg-[#2449F5]/[0.06] border-[#2449F5]/25 text-[#10172B]"
+                    : "bg-[#FEF3C7]/70 border-[#F59E0B]/30 text-[#92400E]"
+                }`}
+              >
+                {cupEligibleTimeframe ? (
+                  <>
+                    <span className="font-medium">Enters Strategy Cup #1.</span> This{" "}
+                    {activeStrategy.timeframe} strategy will paper trade Dec 28 to Jan 3 on live bars.{" "}
+                    <Link to="/marketplace/cup" className="text-[#2449F5] underline">
+                      Rules
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <span className="font-medium">Not eligible for Strategy Cup #1.</span> Switch the
+                    timeframe to 1h or 4h in Strategy Lab to enter (current: {activeStrategy.timeframe}).
+                  </>
+                )}
+              </div>
+            )}
 
             {!sessionToken && (
               <div className="p-3 bg-[#F5F7FC] border border-[#E4E9F2] rounded-[3px] text-xs text-[#10172B]">

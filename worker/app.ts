@@ -45,6 +45,7 @@ import {
   runInstantMarketplaceBacktest,
 } from "./services/marketplace";
 import { getRepository } from "./services/repository";
+import { getCupLeaderboard } from "./services/strategy-cup";
 import {
   ROBINHOOD_MAINNET,
   ROBINHOOD_TESTNET,
@@ -823,6 +824,17 @@ export function createWorkerApp() {
         source: c.req.query("source"),
         search: c.req.query("search"),
       });
+      return okJson(c, data);
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
+  app.get("/api/v1/marketplace/cup", async (c) => {
+    try {
+      const repo = getRepository(c.env);
+      const data = await getCupLeaderboard({ env: c.env, repo });
+      c.header("Cache-Control", "public, max-age=60");
       return okJson(c, data);
     } catch (err) {
       return mapDomainError(c, err);

@@ -83,6 +83,8 @@ export function buildLlmsTxt(baseUrl = "https://girnt.com", ca = TOKEN_CA): stri
     "",
     "## Machine-Readable Discovery",
     `- Strategy Marketplace: ${baseUrl}/marketplace`,
+    `- Strategy Cup #1 (live paper trading contest, Dec 28 2026 to Jan 3 2027): ${baseUrl}/marketplace/cup`,
+    `- Strategy Cup Leaderboard API: ${baseUrl}/api/v1/marketplace/cup`,
     `- Changelog: ${baseUrl}/changelog`,
     `- Atom Release Feed: ${baseUrl}/feed.xml`,
     `- OpenAPI 3.1 Specification: ${baseUrl}/openapi.json`,
@@ -122,6 +124,7 @@ export function buildSitemapXml(baseUrl = "https://girnt.com"): string {
   const routes = [
     { path: "/", priority: "1.0" },
     { path: "/marketplace", priority: "0.9" },
+    { path: "/marketplace/cup", priority: "0.9" },
     { path: "/token", priority: "0.9" },
     { path: "/changelog", priority: "0.9" },
     { path: "/markets", priority: "0.8" },

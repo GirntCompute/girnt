@@ -14,6 +14,7 @@ import {
   type DatasetSplitRatios,
   type EquityPoint,
   type NormalizedCandle,
+  type OverfitCheck,
   type PerformanceMetrics,
   type SignalMarker,
   type SplitBacktestSummary,
@@ -153,9 +154,19 @@ export function executeBacktestSlice(params: {
   benchmarkCandles?: NormalizedCandle[];
   assetType: "crypto" | "equity" | "etf" | "stock_token";
   symbol: string;
+  /** Entries may only fill on bars opening at or after this time; earlier bars only warm up indicators. */
+  tradeFromUnixSeconds?: number;
+  /** Bars before this time only warm up indicators: no trades, equity points, or metrics. */
+  evaluateFromUnixSeconds?: number;
 }): CoreExecutionOutput {
-  const { strategy, candles, benchmarkCandles, assetType, symbol } = params;
+  const { strategy, candles, benchmarkCandles, assetType, symbol, tradeFromUnixSeconds } = params;
   validateChronologicalCandles(candles);
+
+  const evalFromSec = params.evaluateFromUnixSeconds;
+  const evalStartRaw =
+    evalFromSec === undefined ? 0 : candles.findIndex((c) => c.unixSeconds >= evalFromSec);
+  const evalStart = evalStartRaw < 0 ? candles.length - 1 : evalStartRaw;
+  const evalBars = candles.length - evalStart;
 
   const indicators = new Map<string, Array<number | null>>();
   const indicatorOverlays: Record<string, Array<{ unixSeconds: number; value: number | null }>> = {};
@@ -208,6 +219,13 @@ export function executeBacktestSlice(params: {
 
   for (let i = 0; i < candles.length; i++) {
     const bar = candles[i]!;
+
+    if (i < evalStart) {
+      if (i === evalStart - 1 && evaluateGroup(strategy.entryConditions, i, candles, indicators)) {
+        pendingEntrySignalTime = bar.timestamp;
+      }
+      continue;
+    }
 
     /* 1. Execute queued signals from bar (i - 1) close at bar i OPEN (no look-ahead bias) */
     if (pendingExitSignalTime !== null && positionQty > 0) {
@@ -386,7 +404,7 @@ export function executeBacktestSlice(params: {
       lastKnownBenchPrice = matchedBench;
     } else if (benchmarkCandles === undefined) {
       /* Self buy-and-hold fallback when external benchmark candles are not passed */
-      if (firstBenchPrice === null) firstBenchPrice = candles[0]!.open;
+      if (firstBenchPrice === null) firstBenchPrice = candles[evalStart]!.open;
       lastKnownBenchPrice = bar.close;
     }
 
@@ -411,7 +429,10 @@ export function executeBacktestSlice(params: {
         if (evaluateGroup(strategy.exitConditions, i, candles, indicators)) {
           pendingExitSignalTime = bar.timestamp;
         }
-      } else {
+      } else if (
+        tradeFromUnixSeconds === undefined ||
+        candles[i + 1]!.unixSeconds >= tradeFromUnixSeconds
+      ) {
         if (evaluateGroup(strategy.entryConditions, i, candles, indicators)) {
           pendingEntrySignalTime = bar.timestamp;
         }
@@ -433,7 +454,7 @@ export function executeBacktestSlice(params: {
   }
 
   const totalReturnPct = ((finalEquity - initialCapital) / initialCapital) * 100;
-  const yearsElapsed = candles.length / barsPerYear;
+  const yearsElapsed = evalBars / barsPerYear;
   const annualizedReturnPct =
     yearsElapsed >= 0.05 && finalEquity > 0
       ? (Math.pow(finalEquity / initialCapital, 1 / yearsElapsed) - 1) * 100
@@ -491,9 +512,9 @@ export function executeBacktestSlice(params: {
       `Sample contains ${trades.length} completed trades; statistical significance typically requires at least 15 to 30 independent trades.`
     );
   }
-  if (candles.length < 60) {
+  if (evalBars < 60) {
     reliabilityNotes.push(
-      `Dataset spans ${candles.length} bars, which may capture only a single market regime.`
+      `Dataset spans ${evalBars} bars, which may capture only a single market regime.`
     );
   }
 
@@ -510,11 +531,11 @@ export function executeBacktestSlice(params: {
     tradeCount: trades.length,
     averageTradeDurationHours,
     totalFeesPaid: round2(totalFeesPaid),
-    exposureTimePct: round2((barsWithPosition / candles.length) * 100),
+    exposureTimePct: round2((barsWithPosition / evalBars) * 100),
     benchmarkReturnPct,
     excessReturnPct:
       benchmarkReturnPct !== null ? round2(totalReturnPct - benchmarkReturnPct) : null,
-    statisticallyReliable: trades.length >= 15 && candles.length >= 60,
+    statisticallyReliable: trades.length >= 15 && evalBars >= 60,
     reliabilityNotes,
   };
 
@@ -563,31 +584,38 @@ export async function runBacktest(params: {
 
     const sliceConfigs: Array<{
       name: "train" | "validation" | "test";
-      slice: NormalizedCandle[];
+      start: number;
+      end: number;
     }> = [
-      { name: "train", slice: params.candles.slice(0, trainEnd) },
-      { name: "validation", slice: params.candles.slice(trainEnd, valEnd) },
-      { name: "test", slice: params.candles.slice(valEnd) },
+      { name: "train", start: 0, end: trainEnd },
+      { name: "validation", start: trainEnd, end: valEnd },
+      { name: "test", start: valEnd, end: n },
     ];
 
+    /* Later splits warm indicators up on the bars before them, so slow rules can trade from the first test bar */
     for (const sc of sliceConfigs) {
-      if (sc.slice.length >= 8) {
+      if (sc.end - sc.start >= 8) {
+        const first = params.candles[sc.start]!;
         const sub = executeBacktestSlice({
           strategy: params.strategy,
-          candles: sc.slice,
+          candles: params.candles.slice(0, sc.end),
           assetType: params.assetType,
           symbol,
+          evaluateFromUnixSeconds: first.unixSeconds,
         });
         splits.push({
           split: sc.name,
-          startTime: sc.slice[0]!.timestamp,
-          endTime: sc.slice[sc.slice.length - 1]!.timestamp,
-          barCount: sc.slice.length,
+          startTime: first.timestamp,
+          endTime: params.candles[sc.end - 1]!.timestamp,
+          barCount: sc.end - sc.start,
+          warmupBars: sc.start,
           metrics: sub.metrics,
         });
       }
     }
   }
+
+  const overfitCheck = assessOverfit(splits);
 
   const strategyHash = await computeStrategyDefinitionHash(params.strategy);
   const candleDigestPayload = params.candles
@@ -611,11 +639,93 @@ export async function runBacktest(params: {
     executionModel: "next_open_conservative_intrabar",
     metrics: fullRun.metrics,
     splits,
+    overfitCheck,
     equityCurve: fullRun.equityCurve,
     trades: fullRun.trades,
     signals: fullRun.signals,
     indicatorOverlays: fullRun.indicatorOverlays,
     warnings,
+  };
+}
+
+/** Compares the training split with the held-out test split, which no rule was tuned on. */
+export function assessOverfit(splits: SplitBacktestSummary[]): OverfitCheck {
+  const train = splits.find((s) => s.split === "train") ?? null;
+  const test = splits.find((s) => s.split === "test") ?? null;
+  const trainRet = train?.metrics.totalReturnPct ?? null;
+  const testRet = test?.metrics.totalReturnPct ?? null;
+  const base = {
+    trainReturnPct: trainRet,
+    testReturnPct: testRet,
+    testBenchmarkReturnPct: test?.metrics.benchmarkReturnPct ?? null,
+    testTradeCount: test?.metrics.tradeCount ?? 0,
+    retentionRatio: null as number | null,
+  };
+  const signed = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`;
+
+  if (!train || !test || trainRet === null || testRet === null) {
+    return {
+      ...base,
+      verdict: "insufficient_data",
+      headline: "Not enough history to split",
+      detail: "Run at least 45 bars to get a train window and a held-out test window.",
+    };
+  }
+  if (test.metrics.tradeCount < 2) {
+    return {
+      ...base,
+      verdict: "insufficient_data",
+      headline: "Too few trades in the test window",
+      detail: `The held-out test (last ${test.barCount} bars) has ${test.metrics.tradeCount} trades. Add more bars to judge it.`,
+    };
+  }
+  if (trainRet <= 0) {
+    return {
+      ...base,
+      verdict: "no_edge",
+      headline: "No edge in training",
+      detail: `The rules made ${signed(trainRet)} on the training window, so there is nothing to carry forward yet.`,
+    };
+  }
+  if (testRet <= 0) {
+    const bench = base.testBenchmarkReturnPct;
+    if (bench !== null && testRet > bench) {
+      return {
+        ...base,
+        verdict: "weakens",
+        headline: "Loses money out of sample",
+        detail: `Training made ${signed(trainRet)}, the unseen test made ${signed(testRet)}. Buy and hold made ${signed(bench)} in the same window, so the rules cut the loss but did not keep the edge.`,
+      };
+    }
+    return {
+      ...base,
+      verdict: "fails",
+      headline: "Likely overfit",
+      detail: `Training made ${signed(trainRet)}, the unseen test made ${signed(testRet)}${
+        bench !== null ? ` (buy and hold: ${signed(bench)})` : ""
+      }. The edge did not survive new data.`,
+    };
+  }
+
+  const ratio = testRet / test.barCount / (trainRet / train.barCount);
+  const retentionRatio = Math.round(ratio * 100) / 100;
+  const kept =
+    ratio >= 1 ? "matches or beats" : `keeps ${Math.round(ratio * 100)}% of`;
+  if (ratio >= 0.5) {
+    return {
+      ...base,
+      retentionRatio,
+      verdict: "holds_up",
+      headline: "Holds up out of sample",
+      detail: `The unseen test ${kept} the training return per bar (${signed(trainRet)} train, ${signed(testRet)} test).`,
+    };
+  }
+  return {
+    ...base,
+    retentionRatio,
+    verdict: "weakens",
+    headline: "Weakens out of sample",
+    detail: `The unseen test only ${kept} the training return per bar (${signed(trainRet)} train, ${signed(testRet)} test). Treat the full result with caution.`,
   };
 }
 

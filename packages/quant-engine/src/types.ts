@@ -1,6 +1,6 @@
 import type { StrategyDefinition, Timeframe } from "@girnt/strategy-schema";
 
-export const QUANT_ENGINE_VERSION = "1.0.0";
+export const QUANT_ENGINE_VERSION = "1.1.0";
 
 export interface NormalizedCandle {
   timestamp: string;
@@ -92,7 +92,23 @@ export interface SplitBacktestSummary {
   startTime: string;
   endTime: string;
   barCount: number;
+  /** Earlier bars used only to warm up indicators before this split starts trading. */
+  warmupBars?: number;
   metrics: PerformanceMetrics;
+}
+
+export type OverfitVerdict = "holds_up" | "weakens" | "fails" | "no_edge" | "insufficient_data";
+
+export interface OverfitCheck {
+  verdict: OverfitVerdict;
+  headline: string;
+  detail: string;
+  trainReturnPct: number | null;
+  testReturnPct: number | null;
+  testBenchmarkReturnPct: number | null;
+  testTradeCount: number;
+  /** Test return per bar divided by train return per bar, when both are positive. */
+  retentionRatio: number | null;
 }
 
 export interface BacktestResult {
@@ -104,6 +120,7 @@ export interface BacktestResult {
   executionModel: "next_open_conservative_intrabar";
   metrics: PerformanceMetrics;
   splits: SplitBacktestSummary[];
+  overfitCheck?: OverfitCheck;
   equityCurve: EquityPoint[];
   trades: TradeRecord[];
   signals: SignalMarker[];

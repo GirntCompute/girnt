@@ -11,6 +11,22 @@ export interface GirntReleaseEntry {
 
 export const GIRNT_RELEASES: GirntReleaseEntry[] = [
   {
+    version: "1.2.0",
+    tag: "v1.2.0",
+    date: "2026-12-19",
+    publishedIso: "2026-12-19T03:30:00Z",
+    title: "Overfit Check on Every Backtest, Warmed-Up OOS Splits, and Strategy Cup #1",
+    summary:
+      "Production v1.2.0 release adding an automatic overfit check to every backtest in Strategy Lab and the Strategy Marketplace, warming up held-out validation and test splits on earlier history, and shipping Strategy Cup #1 live forward paper scoring.",
+    highlights: [
+      "Added an overfit verdict to every backtest result (overfitCheck): Holds up, Weakens, Likely overfit, No edge, or Not enough data, with train, test, and buy and hold returns side by side.",
+      "Validation and test splits now compute indicators on all earlier bars and only trade and score inside their own window via executeBacktestSlice({ evaluateFromUnixSeconds }), so slow rules can act from the first test bar. Quant engine bumped to 1.1.0.",
+      "Launched Strategy Cup #1 (/marketplace/cup and GET /api/v1/marketplace/cup) with forward paper scoring, live Robinhood Chain $GRNT eligibility checks, and causal indicator warmup before the contest window.",
+      "Exported assessOverfit and OverfitCheck types from @girnt/quant-engine and expanded automated Vitest coverage to 35 tests across 6 suites.",
+    ],
+    githubUrl: "https://github.com/GirntCompute/girnt/releases/tag/v1.2.0",
+  },
+  {
     version: "1.1.0",
     tag: "v1.1.0",
     date: "2026-12-18",

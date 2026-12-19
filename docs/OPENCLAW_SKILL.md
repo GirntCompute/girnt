@@ -25,7 +25,7 @@ Add the Girnt MCP bridge to your MCP client or OpenClaw runtime configuration:
       "command": "node",
       "args": ["./packages/sdk/mcp-server.mjs"],
       "env": {
-        "GIRNT_API_URL": "https://your-girnt-worker.workers.dev",
+        "GIRNT_API_URL": "https://girnt.com",
         "GIRNT_API_KEY": "gk_live_replace_with_your_scoped_key"
       }
     }
@@ -33,12 +33,12 @@ Add the Girnt MCP bridge to your MCP client or OpenClaw runtime configuration:
 }
 ```
 
-## 3. Available Agent Tools (12 Tools)
+## 3. Available Agent Tools (15 Tools)
 
 - `get_market_data`: Discover assets and quotes across `crypto`, `equity`, `etf`, and `stock_token` categories.
 - `get_asset_details`: Fetch asset metadata, Robinhood Stock Token bid/ask/multiplier/corporate-action reference data, and historical OHLCV bars.
 - `generate_strategy`: Convert a natural-language hypothesis into a validated `StrategyDefinition` via server-side Structured Outputs.
-- `run_backtest`: Execute chronological next-open deterministic backtesting with fees, slippage, and train/validation/test regime splits.
+- `run_backtest`: Execute chronological next-open deterministic backtesting with fees, slippage, warmed-up train/validation/test regime splits, and automatic `overfitCheck` verdicts.
 - `optimize_strategy`: Search bounded parameter grids without held-out test-set leakage.
 - `simulate_market`: Run seeded correlated Geometric Brownian Motion Monte Carlo paths with Cholesky decomposition, VaR, and Expected Shortfall.
 - `analyze_portfolio`: Compute multi-asset correlation matrix, HHI concentration, volatility, and shock scenarios.
@@ -47,6 +47,9 @@ Add the Girnt MCP bridge to your MCP client or OpenClaw runtime configuration:
 - `get_job_status`: Retrieve real job status (`CREATED`, `AWAITING_PAYMENT`, `QUEUED`, `RUNNING`, `VALIDATING`, `COMPLETED`, `FAILED`, `CANCELLED`, `REFUNDED`).
 - `get_job_results`: Retrieve structured metrics and result payloads.
 - `cancel_job`: Cancel a queued or running job.
+- `list_marketplace_strategies`: Browse verified Strategy Marketplace templates and community listings by regime, asset class, or symbol.
+- `run_marketplace_backtest`: Run an instant causal next-open backtest with held-out overfit verification on any Marketplace strategy template.
+- `get_holder_tier`: Inspect live onchain `$GRNT` balance and non-custodial compute tier allowances on Robinhood Chain (Chain ID 4663).
 
 ## 4. Python Agent Example
 

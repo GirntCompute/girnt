@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createStarterStrategy, type StrategyDefinition } from "@girnt/strategy-schema";
 import {
   analyzeHypotheticalPortfolio,
+  assessOverfit,
   computeIndicatorSeries,
   countValidParameterCombinations,
   runBacktest,
@@ -153,6 +154,73 @@ describe("@girnt/quant-engine", () => {
     expect(firstTrade.entryPrice).toBeCloseTo(execBar.open * 1.001, 3);
     expect(res.metrics.totalFeesPaid).toBeGreaterThan(0);
     expect(res.splits.map((s) => s.split)).toEqual(["full", "train", "validation", "test"]);
+  });
+
+  it("warms test splits up on earlier bars and scores only inside the window", async () => {
+    const candles = makeDeterministicCandles(200);
+    const strategy: StrategyDefinition = {
+      ...createStarterStrategy("BTC/USD"),
+      indicators: [
+        { id: "sma_slow", type: "SMA", source: "close", period: 60, outputComponent: "value" },
+      ],
+      entryConditions: {
+        logicalOperator: "AND",
+        rules: [
+          {
+            id: "above_slow",
+            left: { kind: "price", field: "close" },
+            operator: "gt",
+            right: { kind: "indicator", indicatorId: "sma_slow" },
+          },
+        ],
+      },
+      exitConditions: {
+        logicalOperator: "AND",
+        rules: [
+          {
+            id: "below_slow",
+            left: { kind: "price", field: "close" },
+            operator: "lt",
+            right: { kind: "indicator", indicatorId: "sma_slow" },
+          },
+        ],
+      },
+    };
+
+    const bt = await runBacktest({ strategy, candles, assetType: "crypto", symbol: "BTC/USD" });
+    const test = bt.splits.find((s) => s.split === "test")!;
+    expect(test.barCount).toBe(40);
+    expect(test.warmupBars).toBe(160);
+    expect(test.startTime).toBe(candles[160]!.timestamp);
+    expect(test.metrics.tradeCount).toBeGreaterThan(0);
+    const testFirst = candles[160]!;
+    const testLast = candles[199]!;
+    expect(test.metrics.benchmarkReturnPct).toBeCloseTo(
+      ((testLast.close - testFirst.close) / testFirst.close) * 100,
+      1
+    );
+    expect(bt.overfitCheck).toBeDefined();
+    expect(["holds_up", "weakens", "fails", "no_edge", "insufficient_data"]).toContain(
+      bt.overfitCheck!.verdict
+    );
+  });
+
+  it("flags a strategy that wins in training and loses on the held-out test as likely overfit", () => {
+    const metrics = (ret: number, trades: number) =>
+      ({ totalReturnPct: ret, tradeCount: trades, benchmarkReturnPct: -5 }) as never;
+    const check = assessOverfit([
+      { split: "train", startTime: "", endTime: "", barCount: 120, metrics: metrics(30, 12) },
+      { split: "test", startTime: "", endTime: "", barCount: 40, metrics: metrics(-8, 4) },
+    ]);
+    expect(check.verdict).toBe("fails");
+    expect(check.headline).toBe("Likely overfit");
+
+    const ok = assessOverfit([
+      { split: "train", startTime: "", endTime: "", barCount: 120, metrics: metrics(30, 12) },
+      { split: "test", startTime: "", endTime: "", barCount: 40, metrics: metrics(8, 4) },
+    ]);
+    expect(ok.verdict).toBe("holds_up");
+    expect(ok.retentionRatio).toBe(0.8);
   });
 
   it("applies conservative stop-loss priority when both stop-loss and take-profit breach intrabar", async () => {

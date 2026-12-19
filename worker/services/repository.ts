@@ -341,6 +341,11 @@ export interface Repository {
   saveCommunityMarketplaceListing(
     record: CommunityMarketplaceListingRecord
   ): Promise<CommunityMarketplaceListingRecord>;
+  getCommunityMarketplaceListing(slug: string): Promise<CommunityMarketplaceListingRecord | null>;
+
+  /* Generic JSON state (Strategy Cup leaderboard snapshots) */
+  getStateEntry<T>(key: string): Promise<T | null>;
+  putStateEntry(key: string, value: unknown): Promise<void>;
 }
 
 
@@ -1212,6 +1217,22 @@ export class MemoryRepository implements Repository {
     this.config.set(`marketplace_listing:${record.slug}`, record);
     return record;
   }
+
+  async getCommunityMarketplaceListing(
+    slug: string
+  ): Promise<CommunityMarketplaceListingRecord | null> {
+    const val = this.config.get(`marketplace_listing:${slug}`);
+    return val && typeof val === "object" ? (val as CommunityMarketplaceListingRecord) : null;
+  }
+
+  async getStateEntry<T>(key: string): Promise<T | null> {
+    const val = this.config.get(key);
+    return val === undefined ? null : (val as T);
+  }
+
+  async putStateEntry(key: string, value: unknown): Promise<void> {
+    this.config.set(key, value);
+  }
 }
 
 
@@ -1569,6 +1590,32 @@ export class SupabaseRepository extends MemoryRepository {
       throw new Error(`Supabase marketplace listing save failed: ${error.message}`);
     }
     return record;
+  }
+
+  override async getCommunityMarketplaceListing(
+    slug: string
+  ): Promise<CommunityMarketplaceListingRecord | null> {
+    return this.getStateEntry<CommunityMarketplaceListingRecord>(`marketplace_listing:${slug}`);
+  }
+
+  override async getStateEntry<T>(key: string): Promise<T | null> {
+    const { data, error } = await this.client
+      .from("platform_config")
+      .select("value")
+      .eq("key", key)
+      .maybeSingle();
+    if (error || !data) return null;
+    return (data.value as T) ?? null;
+  }
+
+  override async putStateEntry(key: string, value: unknown): Promise<void> {
+    const { error } = await this.client.from("platform_config").upsert(
+      { key, value, updated_at: new Date().toISOString() },
+      { onConflict: "key" }
+    );
+    if (error) {
+      throw new Error(`Supabase state save failed: ${error.message}`);
+    }
   }
 }
 

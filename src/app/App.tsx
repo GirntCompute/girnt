@@ -4,6 +4,7 @@ import { LandingPage } from "@/pages/LandingPage";
 import { MarketsPage } from "@/pages/MarketsPage";
 import { MarketDetailPage } from "@/pages/MarketDetailPage";
 import { MarketplacePage } from "@/pages/MarketplacePage";
+import { StrategyCupPage } from "@/pages/StrategyCupPage";
 import { TokenPage } from "@/pages/TokenPage";
 import {
   AgentsPublicPage,
@@ -66,6 +67,7 @@ export function AppRoutes() {
 
       {/* Strategy Marketplace (Live in v1.1.0) & Planned Modules */}
       <Route path="/marketplace" element={<MarketplacePage />} />
+      <Route path="/marketplace/cup" element={<StrategyCupPage />} />
       <Route path="/marketplace/:slug" element={<MarketplacePage />} />
       <Route path="/arena" element={<PlannedModulePage moduleId="arena" />} />
       <Route path="/gpu-pool" element={<PlannedModulePage moduleId="gpu-pool" />} />

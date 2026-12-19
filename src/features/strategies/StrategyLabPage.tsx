@@ -26,6 +26,7 @@ import { AppWorkspaceShell } from "@/components/layout/AppWorkspaceShell";
 import { TierErrorBanner } from "@/components/token/TierErrorBanner";
 import { FinancialChart } from "@/components/charts/FinancialChart";
 import { EquityCurveChart } from "@/components/charts/EquityCurveChart";
+import { OverfitCheckCard } from "@/features/strategies/OverfitCheckCard";
 import { Button, MetricTile, Panel, StatusBadge } from "@/components/ui/Primitives";
 import { apiFetch } from "@/lib/api";
 import { formatCurrency, formatSignedPct, formatUsdgMinor } from "@/lib/format";
@@ -840,8 +841,9 @@ export function StrategyLabPage({
               {/* Chronological Dataset Splits (Train / Validation / Held-Out Test) */}
               <Panel
                 title="Chronological Regime Splits"
-                subtitle="Out-of-sample verification across sequential historical windows"
+                subtitle="Train on the first 60%, judge on the last 20% that no rule saw"
               >
+                <OverfitCheckCard backtest={backtestResult} />
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs font-mono">
                     <thead>
@@ -882,6 +884,9 @@ export function StrategyLabPage({
                     </tbody>
                   </table>
                 </div>
+                <p className="mt-3 text-[11px] text-[#657187]">
+                  Validation and test windows warm indicators up on the bars before them, then trade and score only inside the window.
+                </p>
               </Panel>
 
               {/* Trade History & Methodology Warnings */}

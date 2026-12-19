@@ -87,6 +87,13 @@ export function buildOpenApiSpec(baseUrl = "https://girnt.com") {
           responses: { "200": { description: "Chronological OHLCV candles and dataset metadata" } },
         },
       },
+      "/api/v1/marketplace/cup": {
+        get: {
+          summary: "Girnt Strategy Cup #1 rules, phase, and forward paper trading leaderboard (Dec 28 2026 to Jan 3 2027 UTC)",
+          tags: ["Marketplace"],
+          responses: { "200": { description: "Contest configuration and ranked entries" } },
+        },
+      },
       "/api/v1/marketplace/strategies": {
         get: {
           summary: "List verified Strategy Marketplace templates and community listings across market regimes and Robinhood Stock Tokens",

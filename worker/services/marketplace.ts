@@ -480,6 +480,12 @@ export async function publishCommunityMarketplaceStrategy(params: {
     .slice(0, 48);
   const slug = `${slugBase || "strategy"}-${definitionHash.slice(0, 6)}`;
 
+  const existing = await params.repo.getCommunityMarketplaceListing(slug);
+  if (existing && existing.authorAddress !== walletAddr.toLowerCase()) {
+    throw new Error(
+      "DUPLICATE_STRATEGY: An identical strategy definition is already published by another author."
+    );
+  }
   const profile = await params.repo.getProfileById(params.auth.userId);
   const shortAddr = `${walletAddr.slice(0, 6)}...${walletAddr.slice(-4)}`;
   const authorTier =
@@ -508,7 +514,7 @@ export async function publishCommunityMarketplaceStrategy(params: {
     definition: params.definition,
     definitionHash,
     verifiedMetrics: extractVerifiedSnapshot(bt),
-    publishedAt: new Date().toISOString(),
+    publishedAt: existing?.publishedAt ?? new Date().toISOString(),
   };
 
   await params.repo.saveCommunityMarketplaceListing(record);

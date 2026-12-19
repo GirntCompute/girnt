@@ -136,6 +136,16 @@ export default {
         if (mpRes.status === 200) return mpRes;
       }
 
+      if (
+        (request.method === "GET" || request.method === "HEAD") &&
+        (pathname === "/marketplace/cup" || pathname === "/marketplace/cup/")
+      ) {
+        const cupRes = await env.ASSETS.fetch(
+          new Request(new URL("/marketplace-cup", request.url), request)
+        );
+        if (cupRes.status === 200) return cupRes;
+      }
+
       const assetRes = await env.ASSETS.fetch(request);
       if (assetRes.status !== 404) {
         return assetRes;

@@ -3,6 +3,13 @@
 All notable releases of [Girnt](https://girnt.com) on Robinhood Chain (Chain ID 4663).
 Atom feed: [https://girnt.com/feed.xml](https://girnt.com/feed.xml) · Web changelog: [https://girnt.com/changelog](https://girnt.com/changelog)
 
+## 2026-12-19 · v1.2.0 · Overfit Check on Every Backtest, Warmed-Up OOS Splits, and Strategy Cup #1
+
+- Added an automatic overfit check (`overfitCheck` via `assessOverfit` in `@girnt/quant-engine` and `src/features/strategies/OverfitCheckCard.tsx`) to every backtest in Strategy Lab and the Strategy Marketplace, comparing training performance against the held-out final 20% test split alongside buy and hold (`Holds up`, `Caution`, `Likely overfit`, `No edge`, `Not enough data`).
+- Upgraded chronological `validation` and `test` splits in `packages/quant-engine/src/backtest.ts` (`evaluateFromUnixSeconds`) so indicators warm up on all prior bars while entries, equity curves, drawdowns, Sharpe, and benchmark returns are scored strictly inside each split window. Bumped `@girnt/quant-engine` to `1.1.0`.
+- Shipped Strategy Cup #1 (`src/pages/StrategyCupPage.tsx`, `src/lib/cup.ts`, `worker/services/strategy-cup.ts`, `GET /api/v1/marketplace/cup`) with live forward paper scoring, causal warmup prior to contest start, and live onchain `$GRNT` eligibility checks.
+- Expanded automated Vitest suites (`tests/quant-engine.test.ts`, `tests/strategy-cup.test.ts`) to 35 passing tests across 6 files.
+
 ## 2026-12-18 · v1.1.0 · Strategy Marketplace, Robinhood Stock Token OHLCV Feeds, and 15-Tool MCP Upgrade
 
 - Launched the live Strategy Marketplace (`src/pages/MarketplacePage.tsx`, `worker/services/marketplace.ts`, `packages/strategy-schema/src/marketplace.ts`) with 10 SHA-256 verified templates across five market regimes (`Robinhood Stock Tokens`, `Momentum & Trend`, `Volatility Breakout`, `Mean Reversion`, and `ETF & Macro Regime`) and one-click `Fork in Lab`.
