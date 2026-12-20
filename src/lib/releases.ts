@@ -11,6 +11,21 @@ export interface GirntReleaseEntry {
 
 export const GIRNT_RELEASES: GirntReleaseEntry[] = [
   {
+    version: "1.6.0",
+    tag: "v1.6.0",
+    date: "2026-12-20",
+    publishedIso: "2026-12-20T12:15:00Z",
+    title: "Parameter Cliff Check (-20% to +20% Neighbor Sensitivity)",
+    summary:
+      "Production v1.6.0 release adding an automatic 5-point indicator period sensitivity sweep (-20%, -10%, Base, +10%, +20%) to every backtest in Strategy Lab, the Strategy Marketplace, and the REST API so researchers immediately spot fragile single-parameter spikes versus broad profitable plateaus.",
+    highlights: [
+      "Added parameterCliff (assessParameterStability in @girnt/quant-engine v1.5.0) to every BacktestResult, perturbing indicator periods across -20%, -10%, Base, +10%, and +20% while reusing the base run and lightweight slice evaluation in ~1 ms.",
+      "Shipped ParameterCliffCard in Strategy Lab and the Strategy Marketplace instant-backtest modal with Broad parameter plateau, Moderate neighbor drift, and Fragile parameter spike verdicts.",
+      "Automatically preserves MACD fastPeriod < slowPeriod invariants under period compression and detects rules without tunable lookback periods.",
+    ],
+    githubUrl: "https://github.com/GirntCompute/girnt/releases/tag/v1.6.0",
+  },
+  {
     version: "1.5.0",
     tag: "v1.5.0",
     date: "2026-12-20",

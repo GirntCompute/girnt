@@ -3,6 +3,11 @@
 All notable releases of [Girnt](https://girnt.com) on Robinhood Chain (Chain ID 4663).
 Atom feed: [https://girnt.com/feed.xml](https://girnt.com/feed.xml) · Web changelog: [https://girnt.com/changelog](https://girnt.com/changelog)
 
+## 2026-12-20 · v1.6.0 · Parameter Cliff Check (-20% to +20% Neighbor Sensitivity)
+
+- Added automatic parameter cliff sensitivity (`parameterCliff` via `assessParameterStability` in `@girnt/quant-engine` `1.5.0`) to every backtest across Strategy Lab, the Strategy Marketplace, and the REST API, sweeping indicator lookback windows across `-20%`, `-10%`, `Base`, `+10%`, and `+20%` while reusing the base evaluation in ~1 ms.
+- Added `ParameterCliffCard` (`src/features/strategies/ParameterCliffCard.tsx`) in Strategy Lab and the Strategy Marketplace modal (`Broad parameter plateau`, `Moderate neighbor drift`, `Fragile parameter spike`).
+
 ## 2026-12-20 · v1.5.0 · Market Regime Breakdown Across Bull, Sideways, and Bear Phases
 
 - Added automatic market regime attribution (`regimeAttribution` via `assessRegimeAttribution` in `@girnt/quant-engine` `1.4.0`) to every backtest across Strategy Lab, the Strategy Marketplace, and the REST API, classifying each bar by trailing 20-bar asset return (`5%` on `1d`, `3%` on `4h`, `2%` on `1h` and intraday) and compounding geometric strategy and asset returns across `Bull`, `Sideways`, and `Bear` phases.

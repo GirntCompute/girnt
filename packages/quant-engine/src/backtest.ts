@@ -10,6 +10,7 @@ import {
 import { calculateATR, computeIndicatorSeries } from "./indicators";
 import {
   DEFAULT_EXECUTION_STRESS_BPS,
+  DEFAULT_PARAMETER_CLIFF_SHIFTS,
   QUANT_ENGINE_VERSION,
   type BacktestResult,
   type CrossMarketScanRow,
@@ -21,6 +22,8 @@ import {
   type MarketRegimePhase,
   type NormalizedCandle,
   type OverfitCheck,
+  type ParameterCliffCheck,
+  type ParameterCliffStep,
   type PerformanceMetrics,
   type RegimeAttributionCheck,
   type RegimeBucketSummary,
@@ -660,6 +663,14 @@ export async function runBacktest(params: {
     trades: fullRun.trades,
     totalReturnPct: fullRun.metrics.totalReturnPct,
   });
+  const parameterCliff = assessParameterStability({
+    strategy: params.strategy,
+    candles: params.candles,
+    benchmarkCandles: params.benchmarkCandles,
+    assetType: params.assetType,
+    symbol,
+    baseMetrics: fullRun.metrics,
+  });
 
   const strategyHash = await computeStrategyDefinitionHash(params.strategy);
   const candleDigestPayload = params.candles
@@ -686,6 +697,7 @@ export async function runBacktest(params: {
     overfitCheck,
     executionStress,
     regimeAttribution,
+    parameterCliff,
     equityCurve: fullRun.equityCurve,
     trades: fullRun.trades,
     signals: fullRun.signals,
@@ -1185,6 +1197,205 @@ export function assessRegimeAttribution(params: {
     lookbackBars,
     thresholdPct,
     buckets,
+  };
+}
+
+/**
+ * Evaluates parameter cliff sensitivity across -20%, -10%, Base, +10%, and +20%
+ * shifts in indicator lookback periods to distinguish broad plateaus from fragile spikes.
+ */
+export function assessParameterStability(params: {
+  strategy: StrategyDefinition;
+  candles: NormalizedCandle[];
+  benchmarkCandles?: NormalizedCandle[];
+  assetType: "crypto" | "equity" | "etf" | "stock_token";
+  symbol?: string;
+  baseMetrics?: PerformanceMetrics;
+}): ParameterCliffCheck {
+  const symbol = params.symbol ?? params.strategy.assets[0] ?? "ASSET";
+  const referencedIds = new Set<string>();
+  for (const rule of [
+    ...params.strategy.entryConditions.rules,
+    ...params.strategy.exitConditions.rules,
+  ]) {
+    if (rule.left.kind === "indicator") referencedIds.add(rule.left.indicatorId);
+    if (rule.right.kind === "indicator") referencedIds.add(rule.right.indicatorId);
+  }
+
+  const tunableIndicators = params.strategy.indicators.filter(
+    (ind) =>
+      referencedIds.has(ind.id) &&
+      (ind.type === "MACD" ||
+        ind.fastPeriod !== undefined ||
+        ind.slowPeriod !== undefined ||
+        !(ind.type === "Volume" && ind.period <= 1))
+  );
+
+  const precomputedAtr =
+    params.strategy.positionSizing.mode === "volatility_target"
+      ? calculateATR(params.candles, 14)
+      : undefined;
+
+  const baseMetrics =
+    params.baseMetrics ??
+    executeBacktestSlice({
+      strategy: params.strategy,
+      candles: params.candles,
+      benchmarkCandles: params.benchmarkCandles,
+      assetType: params.assetType,
+      symbol,
+      precomputedAtr,
+      skipOverlays: true,
+    }).metrics;
+
+  const stepLabel = (s: number): string => {
+    const pct = Math.round(s * 100);
+    if (pct === 0) return "Base";
+    return `${pct > 0 ? "+" : ""}${pct}%`;
+  };
+
+  if (tunableIndicators.length === 0) {
+    const flatSteps: ParameterCliffStep[] = DEFAULT_PARAMETER_CLIFF_SHIFTS.map((s) => ({
+      shiftRatio: s,
+      shiftPct: Math.round(s * 100),
+      label: stepLabel(s),
+      totalReturnPct: baseMetrics.totalReturnPct,
+      maxDrawdownPct: baseMetrics.maxDrawdownPct,
+      sharpeRatio: baseMetrics.sharpeRatio,
+      tradeCount: baseMetrics.tradeCount,
+      periodSummary: "n/a",
+    }));
+    return {
+      verdict: "no_params",
+      headline: "No indicator periods to shift",
+      detail: "Entry and exit rules do not depend on tunable indicator lookback periods.",
+      baseReturnPct: baseMetrics.totalReturnPct,
+      minReturnPct: baseMetrics.totalReturnPct,
+      maxReturnPct: baseMetrics.totalReturnPct,
+      retentionPct: null,
+      steps: flatSteps,
+    };
+  }
+
+  const steps: ParameterCliffStep[] = DEFAULT_PARAMETER_CLIFF_SHIFTS.map((s) => {
+    const shiftPct = Math.round(s * 100);
+    const summaryTokens: string[] = [];
+
+    const scaledIndicators = params.strategy.indicators.map((ind) => {
+      const next = { ...ind };
+      if (ind.type === "MACD" || ind.fastPeriod !== undefined || ind.slowPeriod !== undefined) {
+        const baseFast = ind.fastPeriod ?? 12;
+        const baseSlow = ind.slowPeriod ?? 26;
+        const scaledFast = Math.min(250, Math.max(2, Math.round(baseFast * (1 + s))));
+        const scaledSlow = Math.min(500, Math.max(scaledFast + 1, Math.round(baseSlow * (1 + s))));
+        next.fastPeriod = scaledFast;
+        next.slowPeriod = scaledSlow;
+        if (ind.signalPeriod !== undefined) {
+          next.signalPeriod = Math.min(100, Math.max(2, Math.round(ind.signalPeriod * (1 + s))));
+        }
+        if (ind.period >= 2) {
+          next.period = Math.min(500, Math.max(2, Math.round(ind.period * (1 + s))));
+        }
+        if (referencedIds.has(ind.id) && summaryTokens.length < 3) {
+          summaryTokens.push(`${scaledFast}/${scaledSlow}`);
+        }
+      } else if (!(ind.type === "Volume" && ind.period <= 1)) {
+        const scaledPeriod = Math.min(500, Math.max(2, Math.round(ind.period * (1 + s))));
+        next.period = scaledPeriod;
+        if (referencedIds.has(ind.id) && summaryTokens.length < 3) {
+          summaryTokens.push(`${scaledPeriod}`);
+        }
+      }
+      return next;
+    });
+
+    const m =
+      shiftPct === 0
+        ? baseMetrics
+        : executeBacktestSlice({
+            strategy: {
+              ...params.strategy,
+              indicators: scaledIndicators,
+            },
+            candles: params.candles,
+            benchmarkCandles: params.benchmarkCandles,
+            assetType: params.assetType,
+            symbol,
+            precomputedAtr,
+            skipOverlays: true,
+          }).metrics;
+
+    return {
+      shiftRatio: s,
+      shiftPct,
+      label: stepLabel(s),
+      totalReturnPct: m.totalReturnPct,
+      maxDrawdownPct: m.maxDrawdownPct,
+      sharpeRatio: m.sharpeRatio,
+      tradeCount: m.tradeCount,
+      periodSummary: summaryTokens.join(" · "),
+    };
+  });
+
+  const baseReturnPct = baseMetrics.totalReturnPct;
+  const minReturnPct = round2(Math.min(...steps.map((st) => st.totalReturnPct)));
+  const maxReturnPct = round2(Math.max(...steps.map((st) => st.totalReturnPct)));
+  const signed = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`;
+
+  if (baseReturnPct <= 0) {
+    return {
+      verdict: "unprofitable",
+      headline: "Base setup is unprofitable",
+      detail: `Base periods return ${signed(baseReturnPct)} (neighbor span ${signed(minReturnPct)} to ${signed(maxReturnPct)} across -20% to +20% shifts).`,
+      baseReturnPct,
+      minReturnPct,
+      maxReturnPct,
+      retentionPct: null,
+      steps,
+    };
+  }
+
+  const retentionRatio = minReturnPct / baseReturnPct;
+  const retentionPct = round2(retentionRatio * 100);
+
+  if (steps.every((st) => st.totalReturnPct >= 0) && minReturnPct >= baseReturnPct * 0.5) {
+    return {
+      verdict: "stable_plateau",
+      headline: "Broad parameter plateau",
+      detail: `All 5 period settings (-20% to +20%) stay profitable and keep at least ${Math.round(retentionPct)}% of the ${signed(baseReturnPct)} base gain (floor ${signed(minReturnPct)}).`,
+      baseReturnPct,
+      minReturnPct,
+      maxReturnPct,
+      retentionPct,
+      steps,
+    };
+  }
+
+  if (minReturnPct < 0 || minReturnPct < baseReturnPct * 0.25) {
+    return {
+      verdict: "fragile_spike",
+      headline: "Fragile parameter spike",
+      detail:
+        minReturnPct < 0
+          ? `Base periods return ${signed(baseReturnPct)}, but shifting indicator windows by 10% to 20% flips performance to ${signed(minReturnPct)}, signaling narrow curve-fitting.`
+          : `Base periods return ${signed(baseReturnPct)}, but neighbor shifts lose over 75% of the edge (down to ${signed(minReturnPct)}).`,
+      baseReturnPct,
+      minReturnPct,
+      maxReturnPct,
+      retentionPct,
+      steps,
+    };
+  }
+
+  return {
+    verdict: "moderate_drift",
+    headline: "Moderate neighbor drift",
+    detail: `Stays positive across all -20% to +20% period shifts, though the weakest neighbor eases to ${signed(minReturnPct)} vs ${signed(baseReturnPct)} at base.`,
+    baseReturnPct,
+    minReturnPct,
+    maxReturnPct,
+    retentionPct,
+    steps,
   };
 }
 

@@ -3,6 +3,7 @@ import { createStarterStrategy, type StrategyDefinition } from "@girnt/strategy-
 import {
   analyzeHypotheticalPortfolio,
   assessOverfit,
+  assessParameterStability,
   assessRegimeAttribution,
   computeIndicatorSeries,
   countValidParameterCombinations,
@@ -560,5 +561,112 @@ describe("@girnt/quant-engine", () => {
     });
     expect(attr1h.thresholdPct).toBe(2);
     expect(attr1h.verdict).toBe("no_trades");
+  });
+
+  it("evaluates -20% to +20% parameter cliff sensitivity and preserves fast < slow MACD ordering", async () => {
+    const startUnix = 1_700_000_000;
+    /* Smooth upward trend so EMA crossover strategies form a broad profitable plateau */
+    const trendCandles: NormalizedCandle[] = Array.from({ length: 140 }, (_, i) => {
+      const drift = i < 20 ? 100 - i * 0.3 : 94 + (i - 20) * 0.85;
+      const close = Number(drift.toFixed(4));
+      return {
+        timestamp: new Date((startUnix + i * 86_400) * 1000).toISOString(),
+        unixSeconds: startUnix + i * 86_400,
+        open: Number((close - 0.2).toFixed(4)),
+        high: Number((close + 0.8).toFixed(4)),
+        low: Number((close - 0.8).toFixed(4)),
+        close,
+        volume: 1500,
+      };
+    });
+
+    const macdStrategy: StrategyDefinition = {
+      ...createStarterStrategy(),
+      indicators: [
+        {
+          id: "macd_hist",
+          type: "MACD",
+          source: "close",
+          period: 14,
+          fastPeriod: 2,
+          slowPeriod: 3,
+          signalPeriod: 3,
+          outputComponent: "histogram",
+        },
+      ],
+      entryConditions: {
+        logicalOperator: "AND",
+        rules: [
+          {
+            id: "r_in",
+            left: { kind: "indicator", indicatorId: "macd_hist" },
+            operator: "gt",
+            right: { kind: "constant", value: 0 },
+          },
+        ],
+      },
+      exitConditions: {
+        logicalOperator: "AND",
+        rules: [
+          {
+            id: "r_out",
+            left: { kind: "indicator", indicatorId: "macd_hist" },
+            operator: "lt",
+            right: { kind: "constant", value: 0 },
+          },
+        ],
+      },
+      stopLossPct: null,
+      takeProfitPct: null,
+    };
+
+    const bt = await runBacktest({
+      strategy: macdStrategy,
+      candles: trendCandles,
+      assetType: "crypto",
+      symbol: "BTC/USD",
+    });
+
+    expect(bt.parameterCliff).toBeDefined();
+    expect(bt.parameterCliff!.steps.map((st) => st.shiftPct)).toEqual([-20, -10, 0, 10, 20]);
+    expect(bt.parameterCliff!.steps[2]!.label).toBe("Base");
+    expect(bt.parameterCliff!.steps[2]!.totalReturnPct).toBe(bt.metrics.totalReturnPct);
+    expect(bt.parameterCliff!.verdict).toBe("stable_plateau");
+    /* At -20%, fastPeriod=2 stays >=2 and slowPeriod stays >= scaledFast + 1 = 3 */
+    expect(bt.parameterCliff!.steps[0]!.periodSummary).toBe("2/3");
+
+    /* Price-only rules without referenced tunable indicator periods return no_params */
+    const priceOnlyStrategy: StrategyDefinition = {
+      ...macdStrategy,
+      entryConditions: {
+        logicalOperator: "AND",
+        rules: [
+          {
+            id: "p_in",
+            left: { kind: "price", field: "close" },
+            operator: "gt",
+            right: { kind: "price", field: "open" },
+          },
+        ],
+      },
+      exitConditions: {
+        logicalOperator: "AND",
+        rules: [
+          {
+            id: "p_out",
+            left: { kind: "price", field: "close" },
+            operator: "lt",
+            right: { kind: "price", field: "open" },
+          },
+        ],
+      },
+    };
+    const noParamsCliff = assessParameterStability({
+      strategy: priceOnlyStrategy,
+      candles: trendCandles,
+      assetType: "crypto",
+      symbol: "BTC/USD",
+    });
+    expect(noParamsCliff.verdict).toBe("no_params");
   });
 });

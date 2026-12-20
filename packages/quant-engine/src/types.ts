@@ -1,6 +1,6 @@
 import type { StrategyDefinition, Timeframe } from "@girnt/strategy-schema";
 
-export const QUANT_ENGINE_VERSION = "1.4.0";
+export const QUANT_ENGINE_VERSION = "1.5.0";
 
 export interface NormalizedCandle {
   timestamp: string;
@@ -228,6 +228,37 @@ export interface RegimeAttributionCheck {
   buckets: RegimeBucketSummary[];
 }
 
+export const DEFAULT_PARAMETER_CLIFF_SHIFTS = [-0.2, -0.1, 0, 0.1, 0.2] as const;
+
+export type ParameterCliffVerdict =
+  | "stable_plateau"
+  | "moderate_drift"
+  | "fragile_spike"
+  | "unprofitable"
+  | "no_params";
+
+export interface ParameterCliffStep {
+  shiftRatio: number;
+  shiftPct: number;
+  label: string;
+  totalReturnPct: number;
+  maxDrawdownPct: number;
+  sharpeRatio: number | null;
+  tradeCount: number;
+  periodSummary: string;
+}
+
+export interface ParameterCliffCheck {
+  verdict: ParameterCliffVerdict;
+  headline: string;
+  detail: string;
+  baseReturnPct: number;
+  minReturnPct: number;
+  maxReturnPct: number;
+  retentionPct: number | null;
+  steps: ParameterCliffStep[];
+}
+
 export interface BacktestResult {
   engineVersion: string;
   strategyHash: string;
@@ -240,6 +271,7 @@ export interface BacktestResult {
   overfitCheck?: OverfitCheck;
   executionStress?: ExecutionStressCheck;
   regimeAttribution?: RegimeAttributionCheck;
+  parameterCliff?: ParameterCliffCheck;
   equityCurve: EquityPoint[];
   trades: TradeRecord[];
   signals: SignalMarker[];

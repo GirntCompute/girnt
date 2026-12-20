@@ -3,7 +3,7 @@ export function buildOpenApiSpec(baseUrl = "https://girnt.com") {
     openapi: "3.1.0",
     info: {
       title: "Girnt Computational Trading Infrastructure API",
-      version: "1.5.0",
+      version: "1.6.0",
       description:
         "Unified REST API for financial market telemetry, Strategy Marketplace verified templates, natural-language strategy synthesis, deterministic quantitative backtesting, parameter optimization, Monte Carlo simulation, onchain $GRNT holder tier verification, and USDG compute authorization on Robinhood Chain (Chain ID 4663).",
       contact: {
@@ -141,7 +141,7 @@ export function buildOpenApiSpec(baseUrl = "https://girnt.com") {
           responses: {
             "200": {
               description:
-                "Deterministic next-open backtest metrics with OOS overfitCheck, executionStress curve, and Bull/Sideways/Bear regimeAttribution",
+                "Deterministic next-open backtest metrics with OOS overfitCheck, executionStress curve, Bull/Sideways/Bear regimeAttribution, and -20% to +20% parameterCliff check",
             },
           },
         },
@@ -192,7 +192,7 @@ export function buildOpenApiSpec(baseUrl = "https://girnt.com") {
           responses: {
             "200": {
               description:
-                "Compute job and deterministic backtest metrics including OOS overfitCheck, fee/slippage executionStress, and Bull/Sideways/Bear regimeAttribution",
+                "Compute job and deterministic backtest metrics including OOS overfitCheck, fee/slippage executionStress, Bull/Sideways/Bear regimeAttribution, and -20% to +20% parameterCliff stability",
             },
           },
         },

@@ -27,6 +27,7 @@ import {
 import type { BacktestResult, CrossMarketScanResult } from "@girnt/quant-engine";
 import { CrossMarketScanCard } from "@/features/strategies/CrossMarketScanCard";
 import { ExecutionStressCard } from "@/features/strategies/ExecutionStressCard";
+import { ParameterCliffCard } from "@/features/strategies/ParameterCliffCard";
 import { RegimeBreakdownCard } from "@/features/strategies/RegimeBreakdownCard";
 import { OverfitCheckCard } from "@/features/strategies/OverfitCheckCard";
 import { PublicShell } from "@/components/layout/PublicShell";
@@ -919,6 +920,7 @@ export function MarketplacePage() {
                   <OverfitCheckCard backtest={btResponse.backtest} />
                   <ExecutionStressCard backtest={btResponse.backtest} />
                   <RegimeBreakdownCard backtest={btResponse.backtest} />
+                  <ParameterCliffCard backtest={btResponse.backtest} />
                   {scanResponse && (
                     <div className="border border-[#E4E9F2] rounded-[3px] p-3 bg-[#F8FAFE]">
                       <div className="text-xs font-mono text-[#657187] mb-2">
