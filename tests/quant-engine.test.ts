@@ -3,6 +3,7 @@ import { createStarterStrategy, type StrategyDefinition } from "@girnt/strategy-
 import {
   analyzeHypotheticalPortfolio,
   assessOverfit,
+  assessRegimeAttribution,
   computeIndicatorSeries,
   countValidParameterCombinations,
   runBacktest,
@@ -11,7 +12,9 @@ import {
   summarizeCrossMarketScan,
   validateAndDecomposeCorrelation,
   validateChronologicalCandles,
+  type EquityPoint,
   type NormalizedCandle,
+  type TradeRecord,
 } from "@girnt/quant-engine";
 
 function makeDeterministicCandles(count: number, basePrice = 100): NormalizedCandle[] {
@@ -451,5 +454,111 @@ describe("@girnt/quant-engine", () => {
       );
       expect(bt.executionStress!.curve[4]!.frictionDragPct).toBeGreaterThanOrEqual(0);
     }
+  });
+
+  it("classifies 20-bar Bull, Sideways, and Bear market regimes and compounds geometric returns", async () => {
+    const candles = makeDeterministicCandles(120, 100);
+    const bt = await runBacktest({
+      strategy: createStarterStrategy(),
+      candles,
+      assetType: "crypto",
+      symbol: "BTC/USD",
+    });
+
+    expect(bt.regimeAttribution).toBeDefined();
+    expect(bt.regimeAttribution!.lookbackBars).toBe(20);
+    expect(bt.regimeAttribution!.thresholdPct).toBe(5);
+    expect(bt.regimeAttribution!.buckets.map((b) => b.regime)).toEqual([
+      "bull",
+      "sideways",
+      "bear",
+    ]);
+
+    const totalBarsClassified = bt.regimeAttribution!.buckets.reduce(
+      (sum, b) => sum + b.barCount,
+      0
+    );
+    expect(totalBarsClassified).toBe(candles.length - 1);
+
+    const totalClosedTrades = bt.regimeAttribution!.buckets.reduce(
+      (sum, b) => sum + b.closedTrades,
+      0
+    );
+    expect(totalClosedTrades).toBe(bt.trades.length);
+
+    /* Direct regime threshold and verdict verification on synthetic trajectory */
+    const startUnix = 1_700_000_000;
+    const closes = [
+      100,
+      ...Array.from({ length: 20 }, (_, k) => 100 + (k + 1) * 0.6), // +12% over 20 bars, bull on 4h (3% thresh)
+      ...Array.from({ length: 20 }, (_, k) => 112 + (k % 2 === 0 ? 0.2 : -0.2)), // sideways chop
+      ...Array.from({ length: 20 }, (_, k) => 112 - (k + 1) * 0.5), // -10% drop, bear phase
+    ];
+    const synthCandles: NormalizedCandle[] = closes.map((c, idx) => ({
+      timestamp: new Date((startUnix + idx * 14_400) * 1000).toISOString(),
+      unixSeconds: startUnix + idx * 14_400,
+      open: c,
+      high: c + 0.5,
+      low: c - 0.5,
+      close: c,
+      volume: 1000,
+    }));
+
+    /* Build an all-weather equity curve that compounds in bull and sideways and stays flat in bear */
+    let eq = 10_000;
+    const eqCurve: EquityPoint[] = synthCandles.map((c, idx) => {
+      if (idx >= 1 && idx <= 20) eq *= 1.005;
+      else if (idx >= 21 && idx <= 40) eq *= 1.001;
+      return {
+        timestamp: c.timestamp,
+        unixSeconds: c.unixSeconds,
+        equity: Number(eq.toFixed(2)),
+        cash: 0,
+        positionValue: Number(eq.toFixed(2)),
+        drawdownPct: 0,
+        benchmarkEquity: Number((10_000 * (c.close / closes[0]!)).toFixed(2)),
+      };
+    });
+    const mockTrades: TradeRecord[] = [
+      {
+        id: 1,
+        symbol: "NVDA",
+        entrySignalTime: synthCandles[1]!.timestamp,
+        entryTime: synthCandles[2]!.timestamp,
+        entryPrice: 101,
+        exitSignalTime: synthCandles[19]!.timestamp,
+        exitTime: synthCandles[20]!.timestamp,
+        exitPrice: 112,
+        quantity: 10,
+        grossReturnPct: 10.89,
+        netReturnPct: 10.5,
+        netPnl: 1050,
+        feesPaid: 5,
+        barsHeld: 19,
+        durationHours: 76,
+        exitReason: "signal",
+      },
+    ];
+
+    const attr4h = assessRegimeAttribution({
+      candles: synthCandles,
+      timeframe: "4h",
+      equityCurve: eqCurve,
+      trades: mockTrades,
+      totalReturnPct: Number((((eq - 10_000) / 10_000) * 100).toFixed(2)),
+    });
+    expect(attr4h.thresholdPct).toBe(3);
+    expect(attr4h.verdict).toBe("all_weather");
+    expect(attr4h.buckets[0]!.strategyReturnPct).toBeGreaterThan(0);
+
+    const attr1h = assessRegimeAttribution({
+      candles: synthCandles,
+      timeframe: "1h",
+      equityCurve: eqCurve,
+      trades: [],
+      totalReturnPct: 0,
+    });
+    expect(attr1h.thresholdPct).toBe(2);
+    expect(attr1h.verdict).toBe("no_trades");
   });
 });

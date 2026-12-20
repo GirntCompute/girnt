@@ -3,7 +3,7 @@ export function buildOpenApiSpec(baseUrl = "https://girnt.com") {
     openapi: "3.1.0",
     info: {
       title: "Girnt Computational Trading Infrastructure API",
-      version: "1.1.0",
+      version: "1.5.0",
       description:
         "Unified REST API for financial market telemetry, Strategy Marketplace verified templates, natural-language strategy synthesis, deterministic quantitative backtesting, parameter optimization, Monte Carlo simulation, onchain $GRNT holder tier verification, and USDG compute authorization on Robinhood Chain (Chain ID 4663).",
       contact: {
@@ -138,7 +138,12 @@ export function buildOpenApiSpec(baseUrl = "https://girnt.com") {
           summary: "Run an instant causal backtest of a Marketplace template on any Robinhood Stock Token, ETF, or Crypto pair",
           tags: ["Marketplace"],
           parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }],
-          responses: { "200": { description: "Deterministic next-open backtest metrics and OOS split" } },
+          responses: {
+            "200": {
+              description:
+                "Deterministic next-open backtest metrics with OOS overfitCheck, executionStress curve, and Bull/Sideways/Bear regimeAttribution",
+            },
+          },
         },
       },
       "/api/v1/marketplace/strategies/{slug}/scan": {
@@ -184,7 +189,12 @@ export function buildOpenApiSpec(baseUrl = "https://girnt.com") {
           summary: "Execute a deterministic historical backtest",
           tags: ["Research"],
           security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
-          responses: { "200": { description: "Compute job and deterministic backtest metrics" } },
+          responses: {
+            "200": {
+              description:
+                "Compute job and deterministic backtest metrics including OOS overfitCheck, fee/slippage executionStress, and Bull/Sideways/Bear regimeAttribution",
+            },
+          },
         },
       },
       "/api/v1/backtests/scan": {

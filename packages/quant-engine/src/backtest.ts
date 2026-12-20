@@ -18,9 +18,12 @@ import {
   type EquityPoint,
   type ExecutionStressCheck,
   type ExecutionStressPoint,
+  type MarketRegimePhase,
   type NormalizedCandle,
   type OverfitCheck,
   type PerformanceMetrics,
+  type RegimeAttributionCheck,
+  type RegimeBucketSummary,
   type SignalMarker,
   type SplitBacktestSummary,
   type TradeRecord,
@@ -650,6 +653,13 @@ export async function runBacktest(params: {
     assetType: params.assetType,
     symbol,
   });
+  const regimeAttribution = assessRegimeAttribution({
+    candles: params.candles,
+    timeframe: params.strategy.timeframe,
+    equityCurve: fullRun.equityCurve,
+    trades: fullRun.trades,
+    totalReturnPct: fullRun.metrics.totalReturnPct,
+  });
 
   const strategyHash = await computeStrategyDefinitionHash(params.strategy);
   const candleDigestPayload = params.candles
@@ -675,6 +685,7 @@ export async function runBacktest(params: {
     splits,
     overfitCheck,
     executionStress,
+    regimeAttribution,
     equityCurve: fullRun.equityCurve,
     trades: fullRun.trades,
     signals: fullRun.signals,
@@ -1009,6 +1020,171 @@ export function assessExecutionStress(params: {
     breakevenCapped,
     zeroCostReturnPct,
     curve,
+  };
+}
+
+/**
+ * Attributes geometric strategy and asset returns across Bull, Sideways, and Bear phases
+ * classified by trailing 20-bar underlying price changes.
+ */
+export function assessRegimeAttribution(params: {
+  candles: NormalizedCandle[];
+  timeframe: Timeframe;
+  equityCurve: EquityPoint[];
+  trades: TradeRecord[];
+  totalReturnPct: number;
+}): RegimeAttributionCheck {
+  const lookbackBars = 20;
+  const thresh =
+    params.timeframe === "1d" ? 0.05 : params.timeframe === "4h" ? 0.03 : 0.02;
+  const thresholdPct = round2(thresh * 100);
+
+  const barCount: Record<MarketRegimePhase, number> = { bull: 0, sideways: 0, bear: 0 };
+  const stratLogSum: Record<MarketRegimePhase, number> = { bull: 0, sideways: 0, bear: 0 };
+  const benchLogSum: Record<MarketRegimePhase, number> = { bull: 0, sideways: 0, bear: 0 };
+  const closedTrades: Record<MarketRegimePhase, number> = { bull: 0, sideways: 0, bear: 0 };
+  const regimeByTimestamp = new Map<string, MarketRegimePhase>();
+
+  for (let i = 1; i < params.candles.length; i++) {
+    const lbIdx = Math.max(0, i - lookbackBars);
+    const baseClose = params.candles[lbIdx]!.close;
+    const currClose = params.candles[i]!.close;
+    const assetRet = baseClose > 0 ? (currClose - baseClose) / baseClose : 0;
+
+    let phase: MarketRegimePhase = "sideways";
+    if (assetRet > thresh) phase = "bull";
+    else if (assetRet < -thresh) phase = "bear";
+
+    barCount[phase] += 1;
+    regimeByTimestamp.set(params.candles[i]!.timestamp, phase);
+
+    const prevEq = params.equityCurve[i - 1]?.equity ?? 0;
+    const currEq = params.equityCurve[i]?.equity ?? 0;
+    if (prevEq > 0 && currEq > 0) {
+      stratLogSum[phase] += Math.log(currEq / prevEq);
+    }
+
+    const prevBench = params.equityCurve[i - 1]?.benchmarkEquity ?? null;
+    const currBench = params.equityCurve[i]?.benchmarkEquity ?? null;
+    if (prevBench !== null && currBench !== null && prevBench > 0 && currBench > 0) {
+      benchLogSum[phase] += Math.log(currBench / prevBench);
+    } else if (params.candles[i - 1]!.close > 0 && currClose > 0) {
+      benchLogSum[phase] += Math.log(currClose / params.candles[i - 1]!.close);
+    }
+  }
+
+  for (const trade of params.trades) {
+    const exitPhase = regimeByTimestamp.get(trade.exitTime) ?? "sideways";
+    closedTrades[exitPhase] += 1;
+  }
+
+  const totalClassified = Math.max(1, params.candles.length - 1);
+  const toPct = (logSum: number): number => {
+    const raw = round2((Math.exp(logSum) - 1) * 100);
+    return Object.is(raw, -0) ? 0 : raw;
+  };
+
+  const phases: Array<{ regime: MarketRegimePhase; label: string }> = [
+    { regime: "bull", label: "Bull" },
+    { regime: "sideways", label: "Sideways" },
+    { regime: "bear", label: "Bear" },
+  ];
+
+  const buckets: RegimeBucketSummary[] = phases.map(({ regime, label }) => {
+    const stratPct = toPct(stratLogSum[regime]);
+    const benchPct = toPct(benchLogSum[regime]);
+    const excessRaw = round2(stratPct - benchPct);
+    return {
+      regime,
+      label,
+      barCount: barCount[regime],
+      barSharePct: round2((barCount[regime] / totalClassified) * 100),
+      strategyReturnPct: stratPct,
+      benchmarkReturnPct: benchPct,
+      excessReturnPct: Object.is(excessRaw, -0) ? 0 : excessRaw,
+      closedTrades: closedTrades[regime],
+    };
+  });
+
+  const bull = buckets[0]!;
+  const sideways = buckets[1]!;
+  const bear = buckets[2]!;
+  const signed = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`;
+
+  if (params.trades.length === 0) {
+    return {
+      verdict: "no_trades",
+      headline: "No trades executed",
+      detail: "Strategy stayed flat in cash across bull, sideways, and bear market phases.",
+      lookbackBars,
+      thresholdPct,
+      buckets,
+    };
+  }
+
+  if (params.totalReturnPct <= 0) {
+    return {
+      verdict: "unprofitable",
+      headline: "Net unprofitable across regimes",
+      detail: `Finishes at ${signed(params.totalReturnPct)} overall (${signed(bull.strategyReturnPct)} bull, ${signed(sideways.strategyReturnPct)} sideways, ${signed(bear.strategyReturnPct)} bear).`,
+      lookbackBars,
+      thresholdPct,
+      buckets,
+    };
+  }
+
+  if (
+    sideways.barCount > 0 &&
+    sideways.strategyReturnPct > 0 &&
+    sideways.strategyReturnPct > bull.strategyReturnPct &&
+    (bull.strategyReturnPct <= 0 || sideways.strategyReturnPct >= bull.strategyReturnPct * 1.25)
+  ) {
+    return {
+      verdict: "chop_specialist",
+      headline: "Thrives in sideways chop",
+      detail: `Earns ${signed(sideways.strategyReturnPct)} during range-bound phases (${sideways.barSharePct.toFixed(0)}% of bars), vs ${signed(bull.strategyReturnPct)} bull and ${signed(bear.strategyReturnPct)} bear.`,
+      lookbackBars,
+      thresholdPct,
+      buckets,
+    };
+  }
+
+  if (buckets.every((b) => b.barCount === 0 || b.strategyReturnPct >= 0)) {
+    return {
+      verdict: "all_weather",
+      headline: "All-weather edge",
+      detail: `Compounds or preserves capital across every active market phase (${signed(bull.strategyReturnPct)} bull, ${signed(sideways.strategyReturnPct)} sideways, ${signed(bear.strategyReturnPct)} bear).`,
+      lookbackBars,
+      thresholdPct,
+      buckets,
+    };
+  }
+
+  if (
+    sideways.barCount > 0 &&
+    sideways.strategyReturnPct < -1 &&
+    sideways.strategyReturnPct <= bear.strategyReturnPct
+  ) {
+    return {
+      verdict: "chop_bleeder",
+      headline: "Chop bleeder: whipsawed in ranges",
+      detail: `Captures ${signed(bull.strategyReturnPct)} in bull trends and ${signed(bear.strategyReturnPct)} in bear phases, but gives back ${signed(sideways.strategyReturnPct)} in sideways chop.`,
+      lookbackBars,
+      thresholdPct,
+      buckets,
+    };
+  }
+
+  return {
+    verdict: "bull_dependent",
+    headline:
+      sideways.strategyReturnPct < -0.5
+        ? "Bull-dependent: bleeds in chop"
+        : "Bull-dependent: relies on uptrends",
+    detail: `Generates ${signed(bull.strategyReturnPct)} in bull phases (${bull.barSharePct.toFixed(0)}% of bars), vs ${signed(sideways.strategyReturnPct)} in sideways chop and ${signed(bear.strategyReturnPct)} in bear phases.`,
+    lookbackBars,
+    thresholdPct,
+    buckets,
   };
 }
 

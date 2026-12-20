@@ -3,6 +3,11 @@
 All notable releases of [Girnt](https://girnt.com) on Robinhood Chain (Chain ID 4663).
 Atom feed: [https://girnt.com/feed.xml](https://girnt.com/feed.xml) · Web changelog: [https://girnt.com/changelog](https://girnt.com/changelog)
 
+## 2026-12-20 · v1.5.0 · Market Regime Breakdown Across Bull, Sideways, and Bear Phases
+
+- Added automatic market regime attribution (`regimeAttribution` via `assessRegimeAttribution` in `@girnt/quant-engine` `1.4.0`) to every backtest across Strategy Lab, the Strategy Marketplace, and the REST API, classifying each bar by trailing 20-bar asset return (`5%` on `1d`, `3%` on `4h`, `2%` on `1h` and intraday) and compounding geometric strategy and asset returns across `Bull`, `Sideways`, and `Bear` phases.
+- Added `RegimeBreakdownCard` (`src/features/strategies/RegimeBreakdownCard.tsx`) in Strategy Lab and the Strategy Marketplace modal (`All-weather edge`, `Thrives in sideways chop`, `Bull-dependent: bleeds in chop`, `Chop bleeder: whipsawed in ranges`).
+
 ## 2026-12-19 · v1.4.0 · Fee & Slippage Stress Check and Breakeven Bps on Every Backtest
 
 - Added automatic fee and slippage execution stress (`executionStress` via `assessExecutionStress` in `@girnt/quant-engine` `1.3.0`) to every backtest across Strategy Lab, the Strategy Marketplace, and the REST API, sweeping `0`, `10`, `25`, `50`, and `100` bps per fill and locating the exact breakeven bps ceiling.

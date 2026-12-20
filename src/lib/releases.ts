@@ -11,6 +11,21 @@ export interface GirntReleaseEntry {
 
 export const GIRNT_RELEASES: GirntReleaseEntry[] = [
   {
+    version: "1.5.0",
+    tag: "v1.5.0",
+    date: "2026-12-20",
+    publishedIso: "2026-12-20T09:30:00Z",
+    title: "Market Regime Breakdown Across Bull, Sideways, and Bear Phases",
+    summary:
+      "Production v1.5.0 release adding automatic 20-bar Bull, Sideways, and Bear market regime attribution to every backtest in Strategy Lab, the Strategy Marketplace, and the REST API so researchers can immediately distinguish all-weather edges from bull-only or chop-bleeding setups.",
+    highlights: [
+      "Added regimeAttribution (assessRegimeAttribution in @girnt/quant-engine v1.4.0) to every BacktestResult, classifying trailing 20-bar asset moves with timeframe-aware thresholds (5% on 1d, 3% on 4h, 2% intraday) and compounding exact geometric strategy and asset returns per phase.",
+      "Shipped RegimeBreakdownCard in Strategy Lab and the Strategy Marketplace instant-backtest modal with Bull, Sideways, and Bear columns showing strategy return, underlying asset return, bar share, and closed trade count.",
+      "Surfaces automatic regime diagnostics including All-weather edge, Thrives in sideways chop, Bull-dependent: bleeds in chop, and Chop bleeder: whipsawed in ranges.",
+    ],
+    githubUrl: "https://github.com/GirntCompute/girnt/releases/tag/v1.5.0",
+  },
+  {
     version: "1.4.0",
     tag: "v1.4.0",
     date: "2026-12-19",

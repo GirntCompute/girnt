@@ -1,6 +1,6 @@
 import type { StrategyDefinition, Timeframe } from "@girnt/strategy-schema";
 
-export const QUANT_ENGINE_VERSION = "1.3.0";
+export const QUANT_ENGINE_VERSION = "1.4.0";
 
 export interface NormalizedCandle {
   timestamp: string;
@@ -198,6 +198,36 @@ export interface ExecutionStressCheck {
   curve: ExecutionStressPoint[];
 }
 
+export type MarketRegimePhase = "bull" | "sideways" | "bear";
+
+export type RegimeVerdict =
+  | "all_weather"
+  | "bull_dependent"
+  | "chop_specialist"
+  | "chop_bleeder"
+  | "unprofitable"
+  | "no_trades";
+
+export interface RegimeBucketSummary {
+  regime: MarketRegimePhase;
+  label: string;
+  barCount: number;
+  barSharePct: number;
+  strategyReturnPct: number;
+  benchmarkReturnPct: number;
+  excessReturnPct: number;
+  closedTrades: number;
+}
+
+export interface RegimeAttributionCheck {
+  verdict: RegimeVerdict;
+  headline: string;
+  detail: string;
+  lookbackBars: number;
+  thresholdPct: number;
+  buckets: RegimeBucketSummary[];
+}
+
 export interface BacktestResult {
   engineVersion: string;
   strategyHash: string;
@@ -209,6 +239,7 @@ export interface BacktestResult {
   splits: SplitBacktestSummary[];
   overfitCheck?: OverfitCheck;
   executionStress?: ExecutionStressCheck;
+  regimeAttribution?: RegimeAttributionCheck;
   equityCurve: EquityPoint[];
   trades: TradeRecord[];
   signals: SignalMarker[];
