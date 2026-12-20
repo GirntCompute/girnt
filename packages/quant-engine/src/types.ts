@@ -1,6 +1,6 @@
 import type { StrategyDefinition, Timeframe } from "@girnt/strategy-schema";
 
-export const QUANT_ENGINE_VERSION = "1.1.0";
+export const QUANT_ENGINE_VERSION = "1.3.0";
 
 export interface NormalizedCandle {
   timestamp: string;
@@ -111,6 +111,93 @@ export interface OverfitCheck {
   retentionRatio: number | null;
 }
 
+export const DEFAULT_CROSS_MARKET_SYMBOLS = [
+  "BTC/USD",
+  "ETH/USD",
+  "SOL/USD",
+  "NVDA",
+  "TSLA",
+  "AMD",
+  "HOOD",
+  "COIN",
+  "SPY",
+  "QQQ",
+] as const;
+
+export type CrossMarketVerdict =
+  | "broad_edge"
+  | "selective"
+  | "single_chart"
+  | "insufficient_data";
+
+export interface CrossMarketScanRow {
+  symbol: string;
+  assetType: "crypto" | "equity" | "etf" | "stock_token";
+  barCount: number;
+  totalReturnPct: number;
+  benchmarkReturnPct: number | null;
+  excessReturnPct: number | null;
+  maxDrawdownPct: number;
+  sharpeRatio: number | null;
+  tradeCount: number;
+  winRatePct: number | null;
+  overfitVerdict: OverfitVerdict;
+  overfitHeadline: string;
+}
+
+export interface CrossMarketScanSummary {
+  verdict: CrossMarketVerdict;
+  headline: string;
+  detail: string;
+  testedCount: number;
+  activeCount: number;
+  positiveCount: number;
+  beatBenchmarkCount: number;
+  holdsUpCount: number;
+  medianReturnPct: number | null;
+  medianExcessReturnPct: number | null;
+}
+
+export interface CrossMarketScanResult {
+  engineVersion: string;
+  strategyHash: string;
+  timeframe: Timeframe;
+  limit: number;
+  summary: CrossMarketScanSummary;
+  rows: CrossMarketScanRow[];
+}
+
+export const DEFAULT_EXECUTION_STRESS_BPS = [0, 10, 25, 50, 100] as const;
+
+export type ExecutionStressVerdict =
+  | "resilient"
+  | "tight_books_only"
+  | "fragile"
+  | "unprofitable"
+  | "no_trades";
+
+export interface ExecutionStressPoint {
+  perSideBps: number;
+  roundTripPct: number;
+  totalReturnPct: number;
+  finalEquity: number;
+  maxDrawdownPct: number;
+  sharpeRatio: number | null;
+  frictionDragPct: number;
+}
+
+export interface ExecutionStressCheck {
+  verdict: ExecutionStressVerdict;
+  headline: string;
+  detail: string;
+  configuredPerSideBps: number;
+  tradeCount: number;
+  breakevenPerSideBps: number | null;
+  breakevenCapped: boolean;
+  zeroCostReturnPct: number;
+  curve: ExecutionStressPoint[];
+}
+
 export interface BacktestResult {
   engineVersion: string;
   strategyHash: string;
@@ -121,6 +208,7 @@ export interface BacktestResult {
   metrics: PerformanceMetrics;
   splits: SplitBacktestSummary[];
   overfitCheck?: OverfitCheck;
+  executionStress?: ExecutionStressCheck;
   equityCurve: EquityPoint[];
   trades: TradeRecord[];
   signals: SignalMarker[];

@@ -24,7 +24,9 @@ import {
   type StrategyDefinition,
   type Timeframe,
 } from "@girnt/strategy-schema";
-import type { BacktestResult } from "@girnt/quant-engine";
+import type { BacktestResult, CrossMarketScanResult } from "@girnt/quant-engine";
+import { CrossMarketScanCard } from "@/features/strategies/CrossMarketScanCard";
+import { ExecutionStressCard } from "@/features/strategies/ExecutionStressCard";
 import { OverfitCheckCard } from "@/features/strategies/OverfitCheckCard";
 import { PublicShell } from "@/components/layout/PublicShell";
 import { EquityCurveChart } from "@/components/charts/EquityCurveChart";
@@ -165,6 +167,8 @@ export function MarketplacePage() {
     latestPrice: number | null;
     stockTokenMeta: MarketplaceStrategyItem["stockTokenMeta"];
   } | null>(null);
+  const [scanLoading, setScanLoading] = useState(false);
+  const [scanResponse, setScanResponse] = useState<CrossMarketScanResult | null>(null);
 
   /* Publish Modal State */
   const [searchParams] = useSearchParams();
@@ -278,6 +282,29 @@ export function MarketplacePage() {
       setBtError(err instanceof Error ? err.message : "Instant backtest failed.");
     } finally {
       setBtLoading(false);
+    }
+  }
+
+  async function triggerCrossMarketScan(item: MarketplaceStrategyItem, tf: Timeframe, bars: number) {
+    setScanLoading(true);
+    setBtError(null);
+    try {
+      const res = await apiFetch<CrossMarketScanResult>(
+        `/api/v1/marketplace/strategies/${encodeURIComponent(item.slug)}/scan`,
+        {
+          method: "POST",
+          body: JSON.stringify({ timeframe: tf, limit: bars }),
+        }
+      );
+      setScanResponse(res);
+      trackProductEvent("marketplace_cross_market_scan_ui", {
+        slug: item.slug,
+        verdict: res.summary.verdict,
+      });
+    } catch (err) {
+      setBtError(err instanceof Error ? err.message : "Cross-market scan failed.");
+    } finally {
+      setScanLoading(false);
     }
   }
 
@@ -736,6 +763,7 @@ export function MarketplacePage() {
                 onClick={() => {
                   setSelectedItem(null);
                   setBtResponse(null);
+                  setScanResponse(null);
                   setBtError(null);
                 }}
                 aria-label="Close modal"
@@ -794,6 +822,14 @@ export function MarketplacePage() {
                   <option value="4h">4H Bars</option>
                   <option value="1h">1H Bars</option>
                 </select>
+                <Button
+                  variant="secondary"
+                  disabled={scanLoading || btLoading}
+                  onClick={() => triggerCrossMarketScan(selectedItem, btTimeframe, btLimit)}
+                >
+                  <Layers className="w-3.5 h-3.5 mr-1.5" />
+                  {scanLoading ? "Scanning..." : "Scan 10 Markets"}
+                </Button>
                 <Button
                   onClick={() => handleOpenInLab(selectedItem, btSymbol)}
                 >
@@ -880,6 +916,21 @@ export function MarketplacePage() {
 
                   {/* Out-of-Sample Split Breakdown */}
                   <OverfitCheckCard backtest={btResponse.backtest} />
+                  <ExecutionStressCard backtest={btResponse.backtest} />
+                  {scanResponse && (
+                    <div className="border border-[#E4E9F2] rounded-[3px] p-3 bg-[#F8FAFE]">
+                      <div className="text-xs font-mono text-[#657187] mb-2">
+                        Cross-Market Generalization Scan ({scanResponse.rows.length} markets · {scanResponse.limit} {scanResponse.timeframe} bars)
+                      </div>
+                      <CrossMarketScanCard
+                        scan={scanResponse}
+                        activeSymbol={btSymbol}
+                        onSelectSymbol={(sym) =>
+                          triggerInstantBacktest(selectedItem, sym, btTimeframe, btLimit)
+                        }
+                      />
+                    </div>
+                  )}
                   <div className="border border-[#E4E9F2] rounded-[3px] overflow-hidden">
                     <table className="w-full text-left text-xs font-mono">
                       <thead className="bg-[#F5F7FC] text-[#657187] border-b border-[#E4E9F2]">

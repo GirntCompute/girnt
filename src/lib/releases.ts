@@ -11,6 +11,37 @@ export interface GirntReleaseEntry {
 
 export const GIRNT_RELEASES: GirntReleaseEntry[] = [
   {
+    version: "1.4.0",
+    tag: "v1.4.0",
+    date: "2026-12-19",
+    publishedIso: "2026-12-19T23:55:00Z",
+    title: "Fee & Slippage Stress Check and Breakeven Bps on Every Backtest",
+    summary:
+      "Production v1.4.0 release adding an automatic fee and slippage execution stress sweep (0 to 100 bps per fill) and exact breakeven cost ceiling to every backtest in Strategy Lab, the Strategy Marketplace, and the REST API.",
+    highlights: [
+      "Added executionStress (assessExecutionStress in @girnt/quant-engine v1.3.0) to every BacktestResult, sweeping 0, 10, 25, 50, and 100 bps per fill and binary-searching the exact breakeven bps ceiling.",
+      "Shipped ExecutionStressCard in Strategy Lab and the Strategy Marketplace instant-backtest modal with Survives real friction, Tight spreads only, and Eaten by fees verdicts.",
+      "Precomputed indicator series reuse keeps the full 5-tier friction sweep and breakeven search under 2 ms of CPU overhead per backtest.",
+    ],
+    githubUrl: "https://github.com/GirntCompute/girnt/releases/tag/v1.4.0",
+  },
+  {
+    version: "1.3.0",
+    tag: "v1.3.0",
+    date: "2026-12-19",
+    publishedIso: "2026-12-19T15:45:00Z",
+    title: "Cross-Market Strategy Scan Across 10 Stock Tokens, ETFs, and Crypto",
+    summary:
+      "Production v1.3.0 release adding one-click 10-market generalization scans in Strategy Lab, the Strategy Marketplace, and the REST API so every StrategyDefinition can be tested untouched across Stock Tokens, ETFs, and crypto to catch ticker-specific curve fitting.",
+    highlights: [
+      "Added Scan 10 Markets in Strategy Lab and the Strategy Marketplace modal, running the exact same StrategyDefinition untouched across BTC/USD, ETH/USD, SOL/USD, NVDA, TSLA, AMD, HOOD, COIN, SPY, and QQQ.",
+      "Added summarizeCrossMarketScan to @girnt/quant-engine (v1.2.0) with three generalization verdicts: Holds across markets, Regime selective, and Likely fit to one chart, plus median excess return vs buy and hold.",
+      "Shipped POST /api/v1/backtests/scan and POST /api/v1/marketplace/strategies/{slug}/scan in the Edge Worker and OpenAPI 3.1 specification.",
+      "Clicking any row in the scan table switches Strategy Lab or the Marketplace modal directly to that market's signal chart and trade ledger.",
+    ],
+    githubUrl: "https://github.com/GirntCompute/girnt/releases/tag/v1.3.0",
+  },
+  {
     version: "1.2.0",
     tag: "v1.2.0",
     date: "2026-12-19",

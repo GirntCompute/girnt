@@ -3,6 +3,17 @@
 All notable releases of [Girnt](https://girnt.com) on Robinhood Chain (Chain ID 4663).
 Atom feed: [https://girnt.com/feed.xml](https://girnt.com/feed.xml) · Web changelog: [https://girnt.com/changelog](https://girnt.com/changelog)
 
+## 2026-12-19 · v1.4.0 · Fee & Slippage Stress Check and Breakeven Bps on Every Backtest
+
+- Added automatic fee and slippage execution stress (`executionStress` via `assessExecutionStress` in `@girnt/quant-engine` `1.3.0`) to every backtest across Strategy Lab, the Strategy Marketplace, and the REST API, sweeping `0`, `10`, `25`, `50`, and `100` bps per fill and locating the exact breakeven bps ceiling.
+- Added `ExecutionStressCard` (`src/features/strategies/ExecutionStressCard.tsx`) in Strategy Lab and the Strategy Marketplace modal (`Survives real friction`, `Tight spreads only`, `Eaten by fees`).
+
+## 2026-12-19 · v1.3.0 · Cross-Market Strategy Scan Across 10 Stock Tokens, ETFs, and Crypto
+
+- Added one-click `Scan 10 Markets` in Strategy Lab (`src/features/strategies/StrategyLabPage.tsx`, `src/features/strategies/CrossMarketScanCard.tsx`) and the Strategy Marketplace (`src/pages/MarketplacePage.tsx`), running the exact same `StrategyDefinition` untouched across `BTC/USD`, `ETH/USD`, `SOL/USD`, `NVDA`, `TSLA`, `AMD`, `HOOD`, `COIN`, `SPY`, and `QQQ`.
+- Added `summarizeCrossMarketScan` and `CrossMarketScanResult` types in `@girnt/quant-engine` (`1.2.0`), scoring each strategy as `Holds across markets`, `Regime selective`, or `Likely fit to one chart` against buy and hold.
+- Added `POST /api/v1/backtests/scan` and `POST /api/v1/marketplace/strategies/:slug/scan` in `worker/app.ts`, `worker/services/marketplace.ts`, and `worker/openapi.ts`.
+
 ## 2026-12-19 · v1.2.0 · Overfit Check on Every Backtest, Warmed-Up OOS Splits, and Strategy Cup #1
 
 - Added an automatic overfit check (`overfitCheck` via `assessOverfit` in `@girnt/quant-engine` and `src/features/strategies/OverfitCheckCard.tsx`) to every backtest in Strategy Lab and the Strategy Marketplace, comparing training performance against the held-out final 20% test split alongside buy and hold (`Holds up`, `Caution`, `Likely overfit`, `No edge`, `Not enough data`).

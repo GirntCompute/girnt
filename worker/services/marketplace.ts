@@ -10,8 +10,14 @@ import {
   type Timeframe,
 } from "@girnt/strategy-schema";
 import {
+  DEFAULT_CROSS_MARKET_SYMBOLS,
+  QUANT_ENGINE_VERSION,
+  assessOverfit,
   runBacktest,
+  summarizeCrossMarketScan,
   type BacktestResult,
+  type CrossMarketScanResult,
+  type CrossMarketScanRow,
   type NormalizedCandle,
 } from "@girnt/quant-engine";
 import {
@@ -519,4 +525,106 @@ export async function publishCommunityMarketplaceStrategy(params: {
 
   await params.repo.saveCommunityMarketplaceListing(record);
   return record;
+}
+
+export async function runCrossMarketScan(params: {
+  env: WorkerEnv;
+  strategy: StrategyDefinition;
+  symbols?: string[];
+  timeframe?: Timeframe;
+  limit?: number;
+}): Promise<CrossMarketScanResult> {
+  const rawSymbols =
+    params.symbols && params.symbols.length >= 2
+      ? params.symbols
+      : [...DEFAULT_CROSS_MARKET_SYMBOLS];
+  const uniqueSymbols = Array.from(
+    new Set(rawSymbols.map((s) => s.trim().toUpperCase()).filter(Boolean))
+  ).slice(0, 12);
+
+  const barLimit = Math.min(Math.max(45, params.limit ?? 250), 1500);
+  const baseStrategy: StrategyDefinition = params.timeframe
+    ? { ...structuredClone(params.strategy), timeframe: params.timeframe }
+    : params.strategy;
+  const strategyHash = await computeStrategyDefinitionHash(baseStrategy);
+  const market = new UnifiedMarketDataProvider(params.env);
+
+  const evaluated = await Promise.all(
+    uniqueSymbols.map(async (symbol): Promise<CrossMarketScanRow> => {
+      const adapted = cloneTemplateForSymbol(baseStrategy, symbol);
+      const dataset = await loadMarketplaceCandles({
+        market,
+        symbol,
+        timeframe: adapted.timeframe,
+        limit: barLimit,
+      });
+      const bt = await runBacktest({
+        strategy: adapted,
+        candles: dataset.candles,
+        assetType: dataset.assetType,
+        symbol,
+      });
+      const check = bt.overfitCheck ?? assessOverfit(bt.splits);
+      return {
+        symbol,
+        assetType: dataset.assetType,
+        barCount: bt.equityCurve.length,
+        totalReturnPct: bt.metrics.totalReturnPct,
+        benchmarkReturnPct: bt.metrics.benchmarkReturnPct,
+        excessReturnPct: bt.metrics.excessReturnPct,
+        maxDrawdownPct: bt.metrics.maxDrawdownPct,
+        sharpeRatio: bt.metrics.sharpeRatio,
+        tradeCount: bt.metrics.tradeCount,
+        winRatePct: bt.metrics.winRatePct,
+        overfitVerdict: check.verdict,
+        overfitHeadline: check.headline,
+      };
+    })
+  );
+
+  evaluated.sort((a, b) => {
+    const aKey = a.excessReturnPct ?? a.totalReturnPct;
+    const bKey = b.excessReturnPct ?? b.totalReturnPct;
+    return bKey - aKey;
+  });
+
+  return {
+    engineVersion: QUANT_ENGINE_VERSION,
+    strategyHash,
+    timeframe: baseStrategy.timeframe,
+    limit: barLimit,
+    summary: summarizeCrossMarketScan(evaluated),
+    rows: evaluated,
+  };
+}
+
+export async function runMarketplaceCrossMarketScan(params: {
+  env: WorkerEnv;
+  repo: Repository;
+  slug: string;
+  symbols?: string[];
+  timeframe?: Timeframe;
+  limit?: number;
+}): Promise<CrossMarketScanResult & { slug: string; name: string; primarySymbol: string }> {
+  const { strategies } = await listMarketplaceStrategies({
+    env: params.env,
+    repo: params.repo,
+  });
+  const item = strategies.find((s) => s.slug === params.slug);
+  if (!item) {
+    throw new Error(`JOB_NOT_FOUND: Marketplace strategy '${params.slug}' was not found.`);
+  }
+  const scan = await runCrossMarketScan({
+    env: params.env,
+    strategy: item.definition,
+    symbols: params.symbols,
+    timeframe: params.timeframe,
+    limit: params.limit,
+  });
+  return {
+    slug: item.slug,
+    name: item.name,
+    primarySymbol: item.primarySymbol,
+    ...scan,
+  };
 }

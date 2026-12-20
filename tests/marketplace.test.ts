@@ -248,4 +248,34 @@ describe("Strategy Marketplace (v1.1.0)", () => {
     expect(listJson.result.tools.some((t) => t.name === "run_marketplace_backtest")).toBe(true);
     expect(listJson.result.tools.some((t) => t.name === "get_holder_tier")).toBe(true);
   });
+
+  it("scans a verified Marketplace strategy untouched across multiple markets", async () => {
+    const res = await app.request(
+      "http://localhost/api/v1/marketplace/strategies/nvda-stock-token-volatility-breakout/scan",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          symbols: ["BTC/USD", "ETH/USD", "NVDA", "TSLA"],
+          limit: 120,
+        }),
+      },
+      TEST_ENV
+    );
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      ok: boolean;
+      data: {
+        slug: string;
+        rows: Array<{ symbol: string; totalReturnPct: number }>;
+        summary: { testedCount: number; verdict: string };
+      };
+    };
+    expect(json.ok).toBe(true);
+    expect(json.data.rows.length).toBe(4);
+    expect(json.data.summary.testedCount).toBe(4);
+    expect(["broad_edge", "selective", "single_chart", "insufficient_data"]).toContain(
+      json.data.summary.verdict
+    );
+  });
 });

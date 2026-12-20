@@ -42,7 +42,9 @@ import {
 import {
   listMarketplaceStrategies,
   publishCommunityMarketplaceStrategy,
+  runCrossMarketScan,
   runInstantMarketplaceBacktest,
+  runMarketplaceCrossMarketScan,
 } from "./services/marketplace";
 import { getRepository } from "./services/repository";
 import { getCupLeaderboard } from "./services/strategy-cup";
@@ -927,6 +929,64 @@ export function createWorkerApp() {
     }
   });
 
+  app.post("/api/v1/marketplace/strategies/:slug/scan", async (c) => {
+    try {
+      const repo = getRepository(c.env);
+      const auth = c.get("auth");
+      const slug = c.req.param("slug");
+      const schema = z.object({
+        symbols: z.array(z.string().min(1).max(24)).min(2).max(12).optional(),
+        timeframe: TimeframeSchema.optional(),
+        limit: z.number().int().min(45).max(1000).default(250),
+      });
+      const body = schema.parse(await c.req.json().catch(() => ({})));
+
+      if (body.limit > 250) {
+        if (!auth) {
+          return errJson(
+            c,
+            403,
+            "TIER_UPGRADE_REQUIRED",
+            "Connect a Robinhood Chain wallet to run Marketplace cross-market scans above 250 historical bars."
+          );
+        }
+        const tierCheck = await checkWorkloadTierAllowance({
+          auth,
+          isGuestTrial: false,
+          env: c.env,
+          repo,
+          bars: body.limit,
+        });
+        if (!tierCheck.allowed) {
+          return errJson(c, 403, tierCheck.code, tierCheck.message);
+        }
+      }
+
+      const scan = await runMarketplaceCrossMarketScan({
+        env: c.env,
+        repo,
+        slug,
+        symbols: body.symbols,
+        timeframe: body.timeframe,
+        limit: body.limit,
+      });
+
+      await repo.recordProductEvent({
+        userId: auth?.userId ?? null,
+        eventName: "marketplace_cross_market_scan",
+        properties: {
+          slug,
+          markets: scan.rows.length,
+          verdict: scan.summary.verdict,
+        },
+      });
+
+      return okJson(c, scan);
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
   app.post("/api/v1/marketplace/publish", async (c) => {
     const auth = c.get("auth");
     if (!auth) {
@@ -1056,6 +1116,68 @@ export function createWorkerApp() {
         result: result?.resultInline ?? null,
         datasetHash: result?.datasetHash ?? null,
         engineVersion: result?.engineVersion ?? null,
+        freeTrialConsumed: access.isGuestTrial,
+      });
+    } catch (err) {
+      await access.release();
+      return mapDomainError(c, err);
+    }
+  });
+
+  app.post("/api/v1/backtests/scan", async (c) => {
+    const repo = getRepository(c.env);
+    const access = await resolveComputeAccess({
+      c,
+      repo,
+      operation: "backtest",
+    });
+    if (!access.allowed) {
+      return errJson(c, access.status, access.code, access.message);
+    }
+
+    try {
+      const schema = z.object({
+        strategy: StrategyDefinitionSchema,
+        symbols: z.array(z.string().min(1).max(24)).min(2).max(12).optional(),
+        timeframe: TimeframeSchema.optional(),
+        limit: z.number().int().min(45).max(1500).default(250),
+      });
+      const body = schema.parse(await c.req.json());
+      const tierCheck = await checkWorkloadTierAllowance({
+        auth: access.auth,
+        isGuestTrial: access.isGuestTrial,
+        env: c.env,
+        repo,
+        bars: body.limit,
+      });
+      if (!tierCheck.allowed) {
+        await access.release();
+        return errJson(c, 403, tierCheck.code, tierCheck.message);
+      }
+
+      const scan = await runCrossMarketScan({
+        env: c.env,
+        strategy: body.strategy,
+        symbols: body.symbols,
+        timeframe: body.timeframe,
+        limit: body.limit,
+      });
+
+      await access.finalize();
+      await tierCheck.recordRun();
+      await repo.recordProductEvent({
+        userId: access.isGuestTrial ? null : access.auth.userId,
+        eventName: "cross_market_scan_completed",
+        properties: {
+          strategyHash: scan.strategyHash,
+          markets: scan.rows.length,
+          verdict: scan.summary.verdict,
+          guestTrial: access.isGuestTrial,
+        },
+      });
+
+      return okJson(c, {
+        ...scan,
         freeTrialConsumed: access.isGuestTrial,
       });
     } catch (err) {
@@ -1437,6 +1559,15 @@ export function createWorkerApp() {
   });
 
   app.get("/api/v1/compute/explorer", async (c) => {
+    const auth = c.get("auth");
+    if (!auth || auth.role !== "admin") {
+      return errJson(
+        c,
+        403,
+        "ADMIN_AUTHORIZATION_REQUIRED",
+        "Server-verified administrator authorization is required."
+      );
+    }
     const repo = getRepository(c.env);
     const orchestrator = new ComputeOrchestrator(c.env, repo);
     const [summary, providersHealth] = await Promise.all([

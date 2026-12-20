@@ -693,12 +693,6 @@ export function PlannedModulePage({
                 >
                   Use Active Strategy Lab
                 </Link>
-                <Link
-                  to="/compute"
-                  className="h-9 px-4 border border-[#E4E9F2] bg-white text-[#10172B] text-xs font-medium inline-flex items-center rounded-[3px]"
-                >
-                  View Live Compute Explorer
-                </Link>
               </div>
             </div>
           </div>

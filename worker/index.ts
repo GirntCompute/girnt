@@ -108,6 +108,13 @@ export default {
     if (env.ASSETS) {
       if (
         (request.method === "GET" || request.method === "HEAD") &&
+        (pathname === "/compute" || pathname === "/compute/")
+      ) {
+        return Response.redirect(new URL("/", request.url).toString(), 302);
+      }
+
+      if (
+        (request.method === "GET" || request.method === "HEAD") &&
         (pathname === "/changelog" || pathname === "/changelog/")
       ) {
         const clRes = await env.ASSETS.fetch(
@@ -144,6 +151,16 @@ export default {
           new Request(new URL("/marketplace-cup", request.url), request)
         );
         if (cupRes.status === 200) return cupRes;
+      }
+
+      if (
+        (request.method === "GET" || request.method === "HEAD") &&
+        (pathname === "/contest" || pathname === "/contest/")
+      ) {
+        const contestRes = await env.ASSETS.fetch(
+          new Request(new URL("/contest", request.url), request)
+        );
+        if (contestRes.status === 200) return contestRes;
       }
 
       const assetRes = await env.ASSETS.fetch(request);

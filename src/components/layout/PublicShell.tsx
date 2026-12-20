@@ -8,9 +8,9 @@ const NAV_ITEMS = [
   { label: "Markets", to: "/markets" },
   { label: "Marketplace", to: "/marketplace" },
   { label: "Strategy Lab", to: "/app/lab" },
-  { label: "Compute", to: "/compute" },
   { label: "Agents", to: "/agents" },
   { label: "$GRNT", to: "/token" },
+  { label: "Contest", to: "/contest" },
   { label: "Documentation", to: "/docs" },
 ];
 
@@ -157,7 +157,6 @@ export function PublicFooter() {
               <li><Link to="/app" className={footerLink}>Product</Link></li>
               <li><Link to="/markets" className={footerLink}>Markets</Link></li>
               <li><Link to="/marketplace" className={footerLink}>Strategy Marketplace</Link></li>
-              <li><Link to="/compute" className={footerLink}>Compute</Link></li>
               <li><Link to="/agents" className={footerLink}>Agents</Link></li>
               <li><Link to="/token" className={footerLink}>Token ($GRNT)</Link></li>
               <li><Link to="/pricing" className={footerLink}>Pricing</Link></li>

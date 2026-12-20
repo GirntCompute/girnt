@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   Download,
+  Layers,
   Play,
   Plus,
   Receipt,
@@ -20,12 +21,15 @@ import {
 } from "@girnt/strategy-schema";
 import {
   type BacktestResult,
+  type CrossMarketScanResult,
   type NormalizedCandle,
 } from "@girnt/quant-engine";
 import { AppWorkspaceShell } from "@/components/layout/AppWorkspaceShell";
 import { TierErrorBanner } from "@/components/token/TierErrorBanner";
 import { FinancialChart } from "@/components/charts/FinancialChart";
 import { EquityCurveChart } from "@/components/charts/EquityCurveChart";
+import { CrossMarketScanCard } from "@/features/strategies/CrossMarketScanCard";
+import { ExecutionStressCard } from "@/features/strategies/ExecutionStressCard";
 import { OverfitCheckCard } from "@/features/strategies/OverfitCheckCard";
 import { Button, MetricTile, Panel, StatusBadge } from "@/components/ui/Primitives";
 import { apiFetch } from "@/lib/api";
@@ -94,6 +98,8 @@ export function StrategyLabPage({
   } | null>(null);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [scanResult, setScanResult] = useState<CrossMarketScanResult | null>(null);
+  const [editedSinceLoad, setEditedSinceLoad] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -175,6 +181,7 @@ export function StrategyLabPage({
   function patchStrategy(updater: (draft: StrategyDefinition) => void) {
     const clone = structuredClone(activeStrategy);
     updater(clone);
+    setEditedSinceLoad(true);
     setActiveStrategy(clone, activeStrategyId);
   }
 
@@ -273,6 +280,37 @@ export function StrategyLabPage({
       );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Backtest failed.");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleRunCrossMarketScan() {
+    setBusyAction("scan");
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const endpoint =
+        templateSlug && !editedSinceLoad
+          ? `/api/v1/marketplace/strategies/${encodeURIComponent(templateSlug)}/scan`
+          : "/api/v1/backtests/scan";
+      const res = await apiFetch<CrossMarketScanResult & { freeTrialConsumed?: boolean }>(
+        endpoint,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            strategy: activeStrategy,
+            timeframe: activeStrategy.timeframe,
+            limit: Math.min(barLimit, 1000),
+          }),
+        }
+      );
+      setScanResult(res);
+      setStatusMessage(
+        `Scanned ${res.rows.length} markets (${res.summary.headline}: beat buy and hold on ${res.summary.beatBenchmarkCount}/${res.summary.testedCount}).`
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Cross-market scan failed.");
     } finally {
       setBusyAction(null);
     }
@@ -688,6 +726,15 @@ export function StrategyLabPage({
                   {busyAction === "backtest" ? "Computing..." : "Run Backtest"}
                 </span>
               </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                disabled={busyAction !== null}
+                onClick={handleRunCrossMarketScan}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>{busyAction === "scan" ? "Scanning..." : "Scan 10 Markets"}</span>
+              </Button>
               {sessionToken && (
                 <Button
                   variant="secondary"
@@ -748,6 +795,23 @@ export function StrategyLabPage({
           {aiRationale && (
             <Panel title="Girnt Intelligence Rationale">
               <p className="text-xs text-[#10172B] leading-relaxed">{aiRationale}</p>
+            </Panel>
+          )}
+
+          {scanResult && (
+            <Panel
+              title="Cross-Market Generalization Scan"
+              subtitle={`Same untouched rules tested across ${scanResult.rows.length} Stock Tokens, ETFs, and crypto (${scanResult.limit} ${scanResult.timeframe} bars)`}
+            >
+              <CrossMarketScanCard
+                scan={scanResult}
+                activeSymbol={primarySymbol}
+                onSelectSymbol={(sym) => {
+                  const clone = structuredClone(activeStrategy);
+                  clone.assets = [sym];
+                  setActiveStrategy(clone, activeStrategyId);
+                }}
+              />
             </Panel>
           )}
 
@@ -844,6 +908,7 @@ export function StrategyLabPage({
                 subtitle="Train on the first 60%, judge on the last 20% that no rule saw"
               >
                 <OverfitCheckCard backtest={backtestResult} />
+                <ExecutionStressCard backtest={backtestResult} />
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs font-mono">
                     <thead>

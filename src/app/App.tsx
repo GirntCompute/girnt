@@ -5,10 +5,10 @@ import { MarketsPage } from "@/pages/MarketsPage";
 import { MarketDetailPage } from "@/pages/MarketDetailPage";
 import { MarketplacePage } from "@/pages/MarketplacePage";
 import { StrategyCupPage } from "@/pages/StrategyCupPage";
+import { ContestPage } from "@/pages/ContestPage";
 import { TokenPage } from "@/pages/TokenPage";
 import {
   AgentsPublicPage,
-  ComputeInfrastructurePage,
   DocsPage,
   PlannedModulePage,
   PricingPublicPage,
@@ -36,9 +36,10 @@ export function AppRoutes() {
       <Route path="/" element={<LandingPage />} />
       <Route path="/markets" element={<MarketsPage />} />
       <Route path="/markets/:assetId" element={<MarketDetailPage />} />
-      <Route path="/compute" element={<ComputeInfrastructurePage />} />
+      <Route path="/compute" element={<Navigate to="/" replace />} />
       <Route path="/agents" element={<AgentsPublicPage />} />
       <Route path="/token" element={<TokenPage />} />
+      <Route path="/contest" element={<ContestPage />} />
       <Route path="/token.html" element={<TokenPage />} />
       <Route path="/pricing" element={<PricingPublicPage />} />
       <Route path="/docs" element={<DocsPage />} />

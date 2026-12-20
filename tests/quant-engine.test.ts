@@ -8,6 +8,7 @@ import {
   runBacktest,
   runMonteCarloSimulation,
   runStrategyOptimization,
+  summarizeCrossMarketScan,
   validateAndDecomposeCorrelation,
   validateChronologicalCandles,
   type NormalizedCandle,
@@ -223,6 +224,44 @@ describe("@girnt/quant-engine", () => {
     expect(ok.retentionRatio).toBe(0.8);
   });
 
+  it("summarizes cross-market scans into broad_edge, selective, and single_chart verdicts", () => {
+    const mkRow = (symbol: string, ret: number, bench: number, oos: "holds_up" | "fails") => ({
+      symbol,
+      assetType: "stock_token" as const,
+      barCount: 250,
+      totalReturnPct: ret,
+      benchmarkReturnPct: bench,
+      excessReturnPct: Number((ret - bench).toFixed(2)),
+      maxDrawdownPct: 12,
+      sharpeRatio: 1.1,
+      tradeCount: 8,
+      winRatePct: 55,
+      overfitVerdict: oos,
+      overfitHeadline: oos === "holds_up" ? "Holds up out of sample" : "Likely overfit",
+    });
+
+    const broad = summarizeCrossMarketScan([
+      mkRow("NVDA", 24, 10, "holds_up"),
+      mkRow("TSLA", 18, 5, "holds_up"),
+      mkRow("AMD", 15, 8, "holds_up"),
+      mkRow("SPY", 9, 6, "holds_up"),
+      mkRow("COIN", -4, -12, "fails"),
+    ]);
+    expect(broad.verdict).toBe("broad_edge");
+    expect(broad.beatBenchmarkCount).toBe(5);
+    expect(broad.positiveCount).toBe(4);
+
+    const single = summarizeCrossMarketScan([
+      mkRow("HOOD", 95, 20, "holds_up"),
+      mkRow("NVDA", -8, 12, "fails"),
+      mkRow("TSLA", -14, 6, "fails"),
+      mkRow("AMD", -5, 4, "fails"),
+      mkRow("SPY", -2, 8, "fails"),
+    ]);
+    expect(single.verdict).toBe("single_chart");
+    expect(single.beatBenchmarkCount).toBe(1);
+  });
+
   it("applies conservative stop-loss priority when both stop-loss and take-profit breach intrabar", async () => {
     const candles = makeDeterministicCandles(25, 100);
     candles[5] = {
@@ -393,5 +432,24 @@ describe("@girnt/quant-engine", () => {
     expect(pf.concentration.hhi).toBeCloseTo(0.5, 3);
     expect(pf.concentration.effectiveHoldings).toBeCloseTo(2, 2);
     expect(pf.correlationMatrix.matrix).toHaveLength(2);
+  });
+
+  it("computes fee and slippage execution stress curve and breakeven bps on every backtest", async () => {
+    const candles = makeDeterministicCandles(120, 100);
+    const bt = await runBacktest({
+      strategy: createStarterStrategy(),
+      candles,
+      assetType: "crypto",
+      symbol: "BTC/USD",
+    });
+
+    expect(bt.executionStress).toBeDefined();
+    expect(bt.executionStress!.curve.map((p) => p.perSideBps)).toEqual([0, 10, 25, 50, 100]);
+    if (bt.executionStress!.tradeCount > 0) {
+      expect(bt.executionStress!.curve[0]!.totalReturnPct).toBeGreaterThanOrEqual(
+        bt.executionStress!.curve[4]!.totalReturnPct
+      );
+      expect(bt.executionStress!.curve[4]!.frictionDragPct).toBeGreaterThanOrEqual(0);
+    }
   });
 });

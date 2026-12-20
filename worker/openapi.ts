@@ -141,6 +141,14 @@ export function buildOpenApiSpec(baseUrl = "https://girnt.com") {
           responses: { "200": { description: "Deterministic next-open backtest metrics and OOS split" } },
         },
       },
+      "/api/v1/marketplace/strategies/{slug}/scan": {
+        post: {
+          summary: "Scan a Marketplace template untouched across 10 Stock Tokens, ETFs, and crypto markets",
+          tags: ["Marketplace"],
+          parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Cross-market generalization verdict and per-market return table" } },
+        },
+      },
       "/api/v1/marketplace/publish": {
         post: {
           summary: "Publish a verified StrategyDefinition to the public Marketplace (requires Researcher 250K+ $GRNT tier)",
@@ -177,6 +185,14 @@ export function buildOpenApiSpec(baseUrl = "https://girnt.com") {
           tags: ["Research"],
           security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
           responses: { "200": { description: "Compute job and deterministic backtest metrics" } },
+        },
+      },
+      "/api/v1/backtests/scan": {
+        post: {
+          summary: "Scan a StrategyDefinition untouched across up to 12 Stock Tokens, ETFs, and crypto markets",
+          tags: ["Research"],
+          security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Cross-market generalization summary and per-symbol metrics" } },
         },
       },
       "/api/v1/optimizations": {

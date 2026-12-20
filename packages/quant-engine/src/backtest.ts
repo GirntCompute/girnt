@@ -9,10 +9,15 @@ import {
 } from "@girnt/strategy-schema";
 import { calculateATR, computeIndicatorSeries } from "./indicators";
 import {
+  DEFAULT_EXECUTION_STRESS_BPS,
   QUANT_ENGINE_VERSION,
   type BacktestResult,
+  type CrossMarketScanRow,
+  type CrossMarketScanSummary,
   type DatasetSplitRatios,
   type EquityPoint,
+  type ExecutionStressCheck,
+  type ExecutionStressPoint,
   type NormalizedCandle,
   type OverfitCheck,
   type PerformanceMetrics,
@@ -158,9 +163,15 @@ export function executeBacktestSlice(params: {
   tradeFromUnixSeconds?: number;
   /** Bars before this time only warm up indicators: no trades, equity points, or metrics. */
   evaluateFromUnixSeconds?: number;
+  /** Optional precomputed indicator map for fast fee/slippage stress sweeps. */
+  precomputedIndicators?: Map<string, Array<number | null>>;
+  precomputedAtr?: Array<number | null> | null;
+  skipOverlays?: boolean;
 }): CoreExecutionOutput {
   const { strategy, candles, benchmarkCandles, assetType, symbol, tradeFromUnixSeconds } = params;
-  validateChronologicalCandles(candles);
+  if (!params.precomputedIndicators) {
+    validateChronologicalCandles(candles);
+  }
 
   const evalFromSec = params.evaluateFromUnixSeconds;
   const evalStartRaw =
@@ -168,20 +179,36 @@ export function executeBacktestSlice(params: {
   const evalStart = evalStartRaw < 0 ? candles.length - 1 : evalStartRaw;
   const evalBars = candles.length - evalStart;
 
-  const indicators = new Map<string, Array<number | null>>();
+  const indicators = params.precomputedIndicators ?? new Map<string, Array<number | null>>();
   const indicatorOverlays: Record<string, Array<{ unixSeconds: number; value: number | null }>> = {};
 
-  for (const ind of strategy.indicators) {
-    const values = computeIndicatorSeries(candles, ind);
-    indicators.set(ind.id, values);
-    indicatorOverlays[ind.id] = candles.map((c, idx) => ({
-      unixSeconds: c.unixSeconds,
-      value: values[idx] ?? null,
-    }));
+  if (!params.precomputedIndicators) {
+    for (const ind of strategy.indicators) {
+      const values = computeIndicatorSeries(candles, ind);
+      indicators.set(ind.id, values);
+      if (!params.skipOverlays) {
+        indicatorOverlays[ind.id] = candles.map((c, idx) => ({
+          unixSeconds: c.unixSeconds,
+          value: values[idx] ?? null,
+        }));
+      }
+    }
+  } else if (!params.skipOverlays) {
+    for (const ind of strategy.indicators) {
+      const values = indicators.get(ind.id) ?? [];
+      indicatorOverlays[ind.id] = candles.map((c, idx) => ({
+        unixSeconds: c.unixSeconds,
+        value: values[idx] ?? null,
+      }));
+    }
   }
 
   const atrSeries =
-    strategy.positionSizing.mode === "volatility_target" ? calculateATR(candles, 14) : null;
+    params.precomputedAtr !== undefined
+      ? params.precomputedAtr
+      : strategy.positionSizing.mode === "volatility_target"
+        ? calculateATR(candles, 14)
+        : null;
 
   const initialCapital = strategy.riskAssumptions.initialCapital;
   const feeRate = strategy.riskAssumptions.feeBps / 10_000;
@@ -616,6 +643,13 @@ export async function runBacktest(params: {
   }
 
   const overfitCheck = assessOverfit(splits);
+  const executionStress = assessExecutionStress({
+    strategy: params.strategy,
+    candles: params.candles,
+    benchmarkCandles: params.benchmarkCandles,
+    assetType: params.assetType,
+    symbol,
+  });
 
   const strategyHash = await computeStrategyDefinitionHash(params.strategy);
   const candleDigestPayload = params.candles
@@ -640,6 +674,7 @@ export async function runBacktest(params: {
     metrics: fullRun.metrics,
     splits,
     overfitCheck,
+    executionStress,
     equityCurve: fullRun.equityCurve,
     trades: fullRun.trades,
     signals: fullRun.signals,
@@ -726,6 +761,254 @@ export function assessOverfit(splits: SplitBacktestSummary[]): OverfitCheck {
     verdict: "weakens",
     headline: "Weakens out of sample",
     detail: `The unseen test only ${kept} the training return per bar (${signed(trainRet)} train, ${signed(testRet)} test). Treat the full result with caution.`,
+  };
+}
+
+function computeMedian(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const raw =
+    sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+  return round2(raw);
+}
+
+/** Evaluates whether untouched strategy rules generalize across an independent basket of markets. */
+export function summarizeCrossMarketScan(
+  rows: CrossMarketScanRow[]
+): CrossMarketScanSummary {
+  const testedCount = rows.length;
+  const activeCount = rows.filter((r) => r.tradeCount > 0).length;
+  const positiveCount = rows.filter((r) => r.tradeCount > 0 && r.totalReturnPct > 0).length;
+  const beatBenchmarkCount = rows.filter(
+    (r) => r.tradeCount > 0 && r.excessReturnPct !== null && r.excessReturnPct > 0
+  ).length;
+  const holdsUpCount = rows.filter((r) => r.overfitVerdict === "holds_up").length;
+  const medianReturnPct = computeMedian(rows.map((r) => r.totalReturnPct));
+  const excessValues = rows
+    .map((r) => r.excessReturnPct)
+    .filter((v): v is number => v !== null);
+  const medianExcessReturnPct = computeMedian(excessValues);
+  const signed = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`;
+
+  if (testedCount < 3 || activeCount < 2) {
+    return {
+      verdict: "insufficient_data",
+      headline: "Too few active markets",
+      detail: `Only ${activeCount} of ${testedCount} scanned markets triggered trades. Widen bar history or loosen entry thresholds.`,
+      testedCount,
+      activeCount,
+      positiveCount,
+      beatBenchmarkCount,
+      holdsUpCount,
+      medianReturnPct,
+      medianExcessReturnPct,
+    };
+  }
+
+  const broadThreshold = Math.ceil(testedCount * 0.6);
+  const halfThreshold = Math.ceil(testedCount * 0.5);
+  const selectiveThreshold = Math.ceil(testedCount * 0.4);
+
+  if (beatBenchmarkCount >= broadThreshold && positiveCount >= halfThreshold) {
+    return {
+      verdict: "broad_edge",
+      headline: "Holds across markets",
+      detail: `Untouched rules made money on ${positiveCount} of ${testedCount} markets and beat buy and hold on ${beatBenchmarkCount} of ${testedCount}${
+        medianExcessReturnPct !== null ? ` (median excess ${signed(medianExcessReturnPct)})` : ""
+      }.`,
+      testedCount,
+      activeCount,
+      positiveCount,
+      beatBenchmarkCount,
+      holdsUpCount,
+      medianReturnPct,
+      medianExcessReturnPct,
+    };
+  }
+
+  if (beatBenchmarkCount >= selectiveThreshold || positiveCount >= halfThreshold) {
+    return {
+      verdict: "selective",
+      headline: "Regime selective",
+      detail: `Profitable on ${positiveCount} of ${testedCount} markets and beat buy and hold on ${beatBenchmarkCount} of ${testedCount}. Edge depends on market volatility and trend structure.`,
+      testedCount,
+      activeCount,
+      positiveCount,
+      beatBenchmarkCount,
+      holdsUpCount,
+      medianReturnPct,
+      medianExcessReturnPct,
+    };
+  }
+
+  return {
+    verdict: "single_chart",
+    headline: "Likely fit to one chart",
+    detail: `Only beat buy and hold on ${beatBenchmarkCount} of ${testedCount} markets (profitable on ${positiveCount} of ${testedCount}). Rules that win on one ticker do not carry across the basket.`,
+    testedCount,
+    activeCount,
+    positiveCount,
+    beatBenchmarkCount,
+    holdsUpCount,
+    medianReturnPct,
+    medianExcessReturnPct,
+  };
+}
+
+/** Sweeps per-fill fee and slippage from 0 to 100 bps and locates the exact breakeven cost ceiling. */
+export function assessExecutionStress(params: {
+  strategy: StrategyDefinition;
+  candles: NormalizedCandle[];
+  benchmarkCandles?: NormalizedCandle[];
+  assetType: "crypto" | "equity" | "etf" | "stock_token";
+  symbol?: string;
+}): ExecutionStressCheck {
+  const symbol = params.symbol ?? params.strategy.assets[0] ?? "ASSET";
+  validateChronologicalCandles(params.candles);
+
+  const precomputedIndicators = new Map<string, Array<number | null>>();
+  for (const ind of params.strategy.indicators) {
+    precomputedIndicators.set(ind.id, computeIndicatorSeries(params.candles, ind));
+  }
+  const precomputedAtr =
+    params.strategy.positionSizing.mode === "volatility_target"
+      ? calculateATR(params.candles, 14)
+      : null;
+
+  const evalAtBps = (perSideBps: number) => {
+    const cloned: StrategyDefinition = {
+      ...params.strategy,
+      riskAssumptions: {
+        ...params.strategy.riskAssumptions,
+        feeBps: perSideBps / 2,
+        slippageBps: perSideBps / 2,
+      },
+    };
+    return executeBacktestSlice({
+      strategy: cloned,
+      candles: params.candles,
+      benchmarkCandles: params.benchmarkCandles,
+      assetType: params.assetType,
+      symbol,
+      precomputedIndicators,
+      precomputedAtr,
+      skipOverlays: true,
+    });
+  };
+
+  const configuredPerSideBps = round2(
+    params.strategy.riskAssumptions.feeBps + params.strategy.riskAssumptions.slippageBps
+  );
+
+  const rawPoints = DEFAULT_EXECUTION_STRESS_BPS.map((bps) => ({
+    bps,
+    out: evalAtBps(bps),
+  }));
+  const zeroOut = rawPoints[0]!.out;
+  const zeroCostReturnPct = zeroOut.metrics.totalReturnPct;
+  const tradeCount = zeroOut.metrics.tradeCount;
+
+  const curve: ExecutionStressPoint[] = rawPoints.map(({ bps, out }) => ({
+    perSideBps: bps,
+    roundTripPct: round2((bps * 2) / 100),
+    totalReturnPct: out.metrics.totalReturnPct,
+    finalEquity: out.metrics.finalEquity,
+    maxDrawdownPct: out.metrics.maxDrawdownPct,
+    sharpeRatio: out.metrics.sharpeRatio,
+    frictionDragPct: round2(zeroCostReturnPct - out.metrics.totalReturnPct),
+  }));
+
+  const signed = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`;
+
+  if (tradeCount === 0) {
+    return {
+      verdict: "no_trades",
+      headline: "Zero trades triggered",
+      detail: "No entries fired on this window, so fee and slippage drag is zero.",
+      configuredPerSideBps,
+      tradeCount: 0,
+      breakevenPerSideBps: null,
+      breakevenCapped: false,
+      zeroCostReturnPct,
+      curve,
+    };
+  }
+
+  if (zeroCostReturnPct <= 0) {
+    return {
+      verdict: "unprofitable",
+      headline: "Negative before fees",
+      detail: `Already loses ${signed(zeroCostReturnPct)} at 0 bps across ${tradeCount} trades before any fee or slippage.`,
+      configuredPerSideBps,
+      tradeCount,
+      breakevenPerSideBps: 0,
+      breakevenCapped: false,
+      zeroCostReturnPct,
+      curve,
+    };
+  }
+
+  const maxSearchBps = 250;
+  const atCap = evalAtBps(maxSearchBps).metrics.totalReturnPct;
+  let breakevenPerSideBps = maxSearchBps;
+  let breakevenCapped = true;
+
+  if (atCap <= 0) {
+    breakevenCapped = false;
+    let lo = 0;
+    let hi = maxSearchBps;
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (evalAtBps(mid).metrics.totalReturnPct > 0) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    breakevenPerSideBps = lo;
+  }
+
+  const at50 = curve.find((p) => p.perSideBps === 50)?.totalReturnPct ?? 0;
+
+  if (breakevenPerSideBps < 20) {
+    return {
+      verdict: "fragile",
+      headline: "Eaten by fees",
+      detail: `Makes ${signed(zeroCostReturnPct)} at 0 bps across ${tradeCount} trades, then turns negative past ${breakevenPerSideBps} bps per fill (${((breakevenPerSideBps * 2) / 100).toFixed(2)}% round trip).`,
+      configuredPerSideBps,
+      tradeCount,
+      breakevenPerSideBps,
+      breakevenCapped,
+      zeroCostReturnPct,
+      curve,
+    };
+  }
+
+  if (breakevenPerSideBps < 50) {
+    return {
+      verdict: "tight_books_only",
+      headline: "Tight spreads only",
+      detail: `Holds up on tight order books up to ${breakevenPerSideBps} bps per fill, then flips to ${signed(at50)} at 50 bps swap friction.`,
+      configuredPerSideBps,
+      tradeCount,
+      breakevenPerSideBps,
+      breakevenCapped,
+      zeroCostReturnPct,
+      curve,
+    };
+  }
+
+  return {
+    verdict: "resilient",
+    headline: "Survives real friction",
+    detail: `Stays profitable at 50 bps per fill (${signed(at50)}) with a ${breakevenCapped ? "250+" : breakevenPerSideBps} bps breakeven ceiling across ${tradeCount} trades.`,
+    configuredPerSideBps,
+    tradeCount,
+    breakevenPerSideBps,
+    breakevenCapped,
+    zeroCostReturnPct,
+    curve,
   };
 }
 
