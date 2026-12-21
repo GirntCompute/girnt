@@ -21,6 +21,7 @@ import {
   type ExecutionStressPoint,
   type MarketRegimePhase,
   type NormalizedCandle,
+  type OutlierDependencyCheck,
   type OverfitCheck,
   type ParameterCliffCheck,
   type ParameterCliffStep,
@@ -671,6 +672,11 @@ export async function runBacktest(params: {
     symbol,
     baseMetrics: fullRun.metrics,
   });
+  const outlierDependency = assessOutlierDependency(
+    fullRun.trades,
+    fullRun.metrics.initialCapital,
+    fullRun.metrics.totalReturnPct
+  );
 
   const strategyHash = await computeStrategyDefinitionHash(params.strategy);
   const candleDigestPayload = params.candles
@@ -698,6 +704,7 @@ export async function runBacktest(params: {
     executionStress,
     regimeAttribution,
     parameterCliff,
+    outlierDependency,
     equityCurve: fullRun.equityCurve,
     trades: fullRun.trades,
     signals: fullRun.signals,
@@ -1396,6 +1403,126 @@ export function assessParameterStability(params: {
     maxReturnPct,
     retentionPct,
     steps,
+  };
+}
+
+/**
+ * Strips the single largest and top 3 winning closed trades from net profit to detect
+ * strategies whose entire historical edge came from one or two lucky outlier trades.
+ */
+export function assessOutlierDependency(
+  trades: TradeRecord[],
+  initialCapital: number,
+  totalReturnPct: number
+): OutlierDependencyCheck {
+  const safeInitial = initialCapital > 0 ? initialCapital : 10_000;
+  const cleanZero = (n: number): number => (Object.is(n, -0) ? 0 : n);
+  const baseReturnPct = cleanZero(round2(totalReturnPct));
+  const finalEquity = safeInitial * (1 + totalReturnPct / 100);
+
+  const sorted = [...trades].sort((a, b) => b.netPnl - a.netPnl);
+  const best1 = sorted[0] ?? null;
+  const best1PosPnl = best1 ? Math.max(0, best1.netPnl) : 0;
+  const sumTop3PosPnl = sorted.slice(0, 3).reduce((sum, t) => sum + Math.max(0, t.netPnl), 0);
+
+  const exTop1ReturnPct = cleanZero(
+    round2(((finalEquity - best1PosPnl - safeInitial) / safeInitial) * 100)
+  );
+  const exTop3ReturnPct = cleanZero(
+    round2(((finalEquity - sumTop3PosPnl - safeInitial) / safeInitial) * 100)
+  );
+
+  const bestTradeSymbol = best1 ? best1.symbol : null;
+  const bestTradeReturnPct = best1 ? cleanZero(round2(best1.netReturnPct)) : null;
+  const bestTradeNetPnl = best1 ? cleanZero(round2(best1.netPnl)) : null;
+
+  const netProfitDollars = finalEquity - safeInitial;
+  const topTradeShareOfProfitPct =
+    totalReturnPct > 0 && netProfitDollars > 0 && best1 && best1.netPnl > 0
+      ? cleanZero(round2((best1.netPnl / netProfitDollars) * 100))
+      : null;
+
+  const signed = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`;
+
+  if (trades.length < 4) {
+    return {
+      verdict: "low_sample",
+      headline: trades.length === 0 ? "No trades executed" : "Too few trades for outlier check",
+      detail:
+        trades.length === 0
+          ? "Strategy stayed in cash, so there are no closed trades to strip."
+          : `Only ${trades.length} closed ${trades.length === 1 ? "trade" : "trades"} recorded; at least 4 closed trades are required to judge outlier dependence.`,
+      tradeCount: trades.length,
+      baseReturnPct,
+      exTop1ReturnPct,
+      exTop3ReturnPct,
+      bestTradeSymbol,
+      bestTradeReturnPct,
+      bestTradeNetPnl,
+      topTradeShareOfProfitPct,
+    };
+  }
+
+  if (totalReturnPct <= 0) {
+    return {
+      verdict: "unprofitable",
+      headline: "Net unprofitable before stripping winners",
+      detail: `Finishes at ${signed(baseReturnPct)} across ${trades.length} trades (${signed(exTop1ReturnPct)} without the top trade).`,
+      tradeCount: trades.length,
+      baseReturnPct,
+      exTop1ReturnPct,
+      exTop3ReturnPct,
+      bestTradeSymbol,
+      bestTradeReturnPct,
+      bestTradeNetPnl,
+      topTradeShareOfProfitPct: null,
+    };
+  }
+
+  if (exTop1ReturnPct < 0) {
+    return {
+      verdict: "one_trade_wonder",
+      headline: "One-trade wonder: negative without best trade",
+      detail: `Returns ${signed(baseReturnPct)} across ${trades.length} trades, but removing the single best trade (${signed(bestTradeReturnPct ?? 0)}) flips total return to ${signed(exTop1ReturnPct)}.`,
+      tradeCount: trades.length,
+      baseReturnPct,
+      exTop1ReturnPct,
+      exTop3ReturnPct,
+      bestTradeSymbol,
+      bestTradeReturnPct,
+      bestTradeNetPnl,
+      topTradeShareOfProfitPct,
+    };
+  }
+
+  if (exTop3ReturnPct >= 0 && exTop3ReturnPct >= baseReturnPct * 0.25) {
+    return {
+      verdict: "repeatable_edge",
+      headline: "Repeatable edge: holds without top 3 trades",
+      detail: `Keeps ${signed(exTop1ReturnPct)} without the best trade and ${signed(exTop3ReturnPct)} without the top 3 winners across ${trades.length} closed trades.`,
+      tradeCount: trades.length,
+      baseReturnPct,
+      exTop1ReturnPct,
+      exTop3ReturnPct,
+      bestTradeSymbol,
+      bestTradeReturnPct,
+      bestTradeNetPnl,
+      topTradeShareOfProfitPct,
+    };
+  }
+
+  return {
+    verdict: "top_heavy",
+    headline: "Top-heavy: relies on top 3 winners",
+    detail: `Survives removing the single best trade (${signed(exTop1ReturnPct)}), but stripping the top 3 winners pulls return to ${signed(exTop3ReturnPct)} vs ${signed(baseReturnPct)} base.`,
+    tradeCount: trades.length,
+    baseReturnPct,
+    exTop1ReturnPct,
+    exTop3ReturnPct,
+    bestTradeSymbol,
+    bestTradeReturnPct,
+    bestTradeNetPnl,
+    topTradeShareOfProfitPct,
   };
 }
 

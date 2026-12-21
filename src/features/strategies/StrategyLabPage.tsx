@@ -30,6 +30,7 @@ import { FinancialChart } from "@/components/charts/FinancialChart";
 import { EquityCurveChart } from "@/components/charts/EquityCurveChart";
 import { CrossMarketScanCard } from "@/features/strategies/CrossMarketScanCard";
 import { ExecutionStressCard } from "@/features/strategies/ExecutionStressCard";
+import { OutlierDependencyCard } from "@/features/strategies/OutlierDependencyCard";
 import { ParameterCliffCard } from "@/features/strategies/ParameterCliffCard";
 import { RegimeBreakdownCard } from "@/features/strategies/RegimeBreakdownCard";
 import { OverfitCheckCard } from "@/features/strategies/OverfitCheckCard";
@@ -913,6 +914,7 @@ export function StrategyLabPage({
                 <ExecutionStressCard backtest={backtestResult} />
                 <RegimeBreakdownCard backtest={backtestResult} />
                 <ParameterCliffCard backtest={backtestResult} />
+                <OutlierDependencyCard backtest={backtestResult} />
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs font-mono">
                     <thead>

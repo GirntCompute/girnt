@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createStarterStrategy, type StrategyDefinition } from "@girnt/strategy-schema";
 import {
   analyzeHypotheticalPortfolio,
+  assessOutlierDependency,
   assessOverfit,
   assessParameterStability,
   assessRegimeAttribution,
@@ -668,5 +669,88 @@ describe("@girnt/quant-engine", () => {
       symbol: "BTC/USD",
     });
     expect(noParamsCliff.verdict).toBe("no_params");
+  });
+
+  it("strips top 1 and top 3 winning trades in assessOutlierDependency across all 5 verdicts", async () => {
+    const candles = makeDeterministicCandles(120, 100);
+    const bt = await runBacktest({
+      strategy: createStarterStrategy(),
+      candles,
+      assetType: "crypto",
+      symbol: "BTC/USD",
+    });
+    expect(bt.outlierDependency).toBeDefined();
+    expect(bt.outlierDependency!.tradeCount).toBe(bt.trades.length);
+    expect(bt.outlierDependency!.baseReturnPct).toBe(bt.metrics.totalReturnPct);
+
+    const mkTrade = (id: number, netPnl: number, netReturnPct = netPnl / 100): TradeRecord => ({
+      id,
+      symbol: "NVDA",
+      entrySignalTime: "2026-01-01T00:00:00Z",
+      entryTime: "2026-01-02T00:00:00Z",
+      entryPrice: 100,
+      exitSignalTime: "2026-01-05T00:00:00Z",
+      exitTime: "2026-01-06T00:00:00Z",
+      exitPrice: 110,
+      quantity: 10,
+      grossReturnPct: netReturnPct,
+      netReturnPct,
+      netPnl,
+      feesPaid: 2,
+      barsHeld: 4,
+      durationHours: 96,
+      exitReason: "signal",
+    });
+
+    /* 1. Low sample (< 4 trades) */
+    expect(assessOutlierDependency([mkTrade(1, 500), mkTrade(2, 300)], 10_000, 8).verdict).toBe(
+      "low_sample"
+    );
+
+    /* 2. Unprofitable */
+    expect(
+      assessOutlierDependency(
+        [mkTrade(1, 200), mkTrade(2, -300), mkTrade(3, -200), mkTrade(4, -200)],
+        10_000,
+        -5
+      ).verdict
+    ).toBe("unprofitable");
+
+    /* 3. One-trade wonder (exTop1 < 0) */
+    const oneWonder = assessOutlierDependency(
+      [mkTrade(1, 2200, 22), mkTrade(2, -300, -3), mkTrade(3, -300, -3), mkTrade(4, -400, -4)],
+      10_000,
+      12
+    );
+    expect(oneWonder.verdict).toBe("one_trade_wonder");
+    expect(oneWonder.exTop1ReturnPct).toBe(-10);
+    expect(oneWonder.topTradeShareOfProfitPct).toBeCloseTo(183.33, 1);
+
+    /* 4. Top-heavy (exTop1 >= 0, but exTop3 < 25% of base) */
+    const topHeavy = assessOutlierDependency(
+      [mkTrade(1, 900, 9), mkTrade(2, 600, 6), mkTrade(3, 500, 5), mkTrade(4, 100, 1), mkTrade(5, -100, -1)],
+      10_000,
+      20
+    );
+    expect(topHeavy.verdict).toBe("top_heavy");
+    expect(topHeavy.exTop1ReturnPct).toBe(11);
+    expect(topHeavy.exTop3ReturnPct).toBe(0);
+
+    /* 5. Repeatable edge (exTop3 >= 0 and >= 25% of base) */
+    const repeatable = assessOutlierDependency(
+      [
+        mkTrade(1, 500, 5),
+        mkTrade(2, 450, 4.5),
+        mkTrade(3, 400, 4),
+        mkTrade(4, 350, 3.5),
+        mkTrade(5, 350, 3.5),
+        mkTrade(6, 350, 3.5),
+      ],
+      10_000,
+      24
+    );
+    expect(repeatable.verdict).toBe("repeatable_edge");
+    expect(repeatable.exTop1ReturnPct).toBe(19);
+    expect(repeatable.exTop3ReturnPct).toBe(10.5);
   });
 });

@@ -3,6 +3,11 @@
 All notable releases of [Girnt](https://girnt.com) on Robinhood Chain (Chain ID 4663).
 Atom feed: [https://girnt.com/feed.xml](https://girnt.com/feed.xml) · Web changelog: [https://girnt.com/changelog](https://girnt.com/changelog)
 
+## 2026-12-21 · v1.7.0 · Outlier Trade Check (Ex-Top-1 & Ex-Top-3 Return Strip)
+
+- Added automatic outlier trade concentration diagnostics (`outlierDependency` via `assessOutlierDependency` in `@girnt/quant-engine` `1.6.0`) to every backtest across Strategy Lab, the Strategy Marketplace, and the REST API, computing `exTop1ReturnPct`, `exTop3ReturnPct`, and `topTradeShareOfProfitPct` in under `0.1 ms` with zero extra candle scans.
+- Added `OutlierDependencyCard` (`src/features/strategies/OutlierDependencyCard.tsx`) in Strategy Lab and the Strategy Marketplace modal (`Repeatable edge: holds without top 3 trades`, `Top-heavy: relies on top 3 winners`, `One-trade wonder: negative without best trade`).
+
 ## 2026-12-20 · v1.6.0 · Parameter Cliff Check (-20% to +20% Neighbor Sensitivity)
 
 - Added automatic parameter cliff sensitivity (`parameterCliff` via `assessParameterStability` in `@girnt/quant-engine` `1.5.0`) to every backtest across Strategy Lab, the Strategy Marketplace, and the REST API, sweeping indicator lookback windows across `-20%`, `-10%`, `Base`, `+10%`, and `+20%` while reusing the base evaluation in ~1 ms.

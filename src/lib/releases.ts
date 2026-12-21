@@ -11,6 +11,21 @@ export interface GirntReleaseEntry {
 
 export const GIRNT_RELEASES: GirntReleaseEntry[] = [
   {
+    version: "1.7.0",
+    tag: "v1.7.0",
+    date: "2026-12-21",
+    publishedIso: "2026-12-21T22:15:00Z",
+    title: "Outlier Trade Check (Ex-Top-1 & Ex-Top-3 Return Strip)",
+    summary:
+      "Production v1.7.0 release adding an automatic outlier trade concentration check to every backtest in Strategy Lab, the Strategy Marketplace, and the REST API, stripping the single largest and top 3 winning trades to separate repeatable edges from one-trade wonders.",
+    highlights: [
+      "Added outlierDependency (assessOutlierDependency in @girnt/quant-engine v1.6.0) to every BacktestResult in under 0.1 ms with zero candle re-evaluation, computing All trades, Ex-top 1 trade, Ex-top 3 trades, and topTradeShareOfProfitPct.",
+      "Shipped OutlierDependencyCard in Strategy Lab and the Strategy Marketplace instant-backtest modal with Repeatable edge, Top-heavy, and One-trade wonder verdicts plus a best-trade profit share badge.",
+      "Updated OpenAPI 3.1 (/openapi.json), Atom release syndication (/feed.xml), and expanded Vitest automated suites to 41 passing tests across 6 files.",
+    ],
+    githubUrl: "https://github.com/GirntCompute/girnt/releases/tag/v1.7.0",
+  },
+  {
     version: "1.6.0",
     tag: "v1.6.0",
     date: "2026-12-20",

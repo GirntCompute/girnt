@@ -1,6 +1,6 @@
 import type { StrategyDefinition, Timeframe } from "@girnt/strategy-schema";
 
-export const QUANT_ENGINE_VERSION = "1.5.0";
+export const QUANT_ENGINE_VERSION = "1.6.0";
 
 export interface NormalizedCandle {
   timestamp: string;
@@ -259,6 +259,27 @@ export interface ParameterCliffCheck {
   steps: ParameterCliffStep[];
 }
 
+export type OutlierVerdict =
+  | "repeatable_edge"
+  | "top_heavy"
+  | "one_trade_wonder"
+  | "unprofitable"
+  | "low_sample";
+
+export interface OutlierDependencyCheck {
+  verdict: OutlierVerdict;
+  headline: string;
+  detail: string;
+  tradeCount: number;
+  baseReturnPct: number;
+  exTop1ReturnPct: number;
+  exTop3ReturnPct: number;
+  bestTradeSymbol: string | null;
+  bestTradeReturnPct: number | null;
+  bestTradeNetPnl: number | null;
+  topTradeShareOfProfitPct: number | null;
+}
+
 export interface BacktestResult {
   engineVersion: string;
   strategyHash: string;
@@ -272,6 +293,7 @@ export interface BacktestResult {
   executionStress?: ExecutionStressCheck;
   regimeAttribution?: RegimeAttributionCheck;
   parameterCliff?: ParameterCliffCheck;
+  outlierDependency?: OutlierDependencyCheck;
   equityCurve: EquityPoint[];
   trades: TradeRecord[];
   signals: SignalMarker[];
